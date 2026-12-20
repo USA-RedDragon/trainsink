@@ -2,8 +2,8 @@
 # Logging level: debug, info, warn or error
 log-level: "info"
 http:
-  # Listen address without brackets
-  bind: "::"
+  # API listen address (IPv4 or IPv6)
+  bind: "[::]"
   # Listen port
   port: 8080
 metrics:

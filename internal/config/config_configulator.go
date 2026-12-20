@@ -108,7 +108,7 @@ func ConfigSchema() *configulator.Schema[Config] {
 func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) error {
 	cfg.LogLevel = "info"
 	set("log-level", configulator.LayerDefault, "default tag")
-	cfg.HTTP.Bind = "::"
+	cfg.HTTP.Bind = "[::]"
 	set("http.bind", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Port = uint16(8080)
 	set("http.port", configulator.LayerDefault, "default tag")
@@ -567,7 +567,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		}
 	}
 	fs.String(names[0], "info", "Logging level: debug, info, warn or error")
-	fs.String(names[1], "::", "Listen address without brackets")
+	fs.String(names[1], "[::]", "API listen address (IPv4 or IPv6)")
 	fs.Uint16P(names[2], "p", 8080, "Listen port")
 	fs.Bool(names[3], false, "Serve Prometheus metrics on a separate listener")
 	fs.String(names[4], "[::]", "Metrics listen address")

@@ -20,7 +20,7 @@ type Config struct {
 
 // HTTP sets the listener address.
 type HTTP struct {
-	Bind string `name:"bind" default:"::" description:"Listen address without brackets"`
+	Bind string `name:"bind" default:"[::]" description:"API listen address (IPv4 or IPv6)"`
 	Port uint16 `name:"port" short:"p" default:"8080" description:"Listen port"`
 }
 

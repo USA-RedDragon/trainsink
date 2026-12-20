@@ -61,6 +61,7 @@ See [request examples, retries and errors](DESIGN.md).
 
 ### HTTP
 
+- Each listener opens one TCP socket. On dual-stack hosts the default `[::]` accepts IPv4 and IPv6. Use `127.0.0.1` or `[::1]` for loopback only. Bare IPv6 addresses are also accepted.
 - trainsink serves plain HTTP. Terminate HTTPS upstream for remote access.
 - Only `/healthz` and `/readyz` are unauthenticated on the API listener.
 - Enable `metrics.enabled` for `/metrics` on port 9000 or `pprof.enabled` for `/debug/pprof/` on port 6060. Both are off by default. Neither listener authenticates requests. Bind them to a private address or restrict access with network policy. Trusted proxies affect client addresses in debug logs, not access control.
@@ -129,7 +130,7 @@ Settings override defaults in this order: [YAML file](config.example.yaml), envi
 | Key                                         | Type           | Default       | Environment                                           | Flag                                          | Description                                                                     |
 |---------------------------------------------|----------------|---------------|-------------------------------------------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
 | `log-level`                                 | string         | `info`        | `TRAINSINK_LOG_LEVEL`                                 | `--log-level`                                 | Logging level: debug, info, warn or error                                       |
-| `http.bind`                                 | string         | `::`          | `TRAINSINK_HTTP_BIND`                                 | `--http.bind`                                 | Listen address without brackets                                                 |
+| `http.bind`                                 | string         | `[::]`        | `TRAINSINK_HTTP_BIND`                                 | `--http.bind`                                 | API listen address (IPv4 or IPv6)                                               |
 | `http.port`                                 | integer        | `8080`        | `TRAINSINK_HTTP_PORT`                                 | `-p`, `--http.port`                           | Listen port                                                                     |
 | `metrics.enabled`                           | boolean        | `false`       | `TRAINSINK_METRICS_ENABLED`                           | `--metrics.enabled`                           | Serve Prometheus metrics on a separate listener                                 |
 | `metrics.bind`                              | string         | `[::]`        | `TRAINSINK_METRICS_BIND`                              | `--metrics.bind`                              | Metrics listen address                                                          |
@@ -170,7 +171,7 @@ Usage:
 Flags:
   -c, --config string                                            config file (default "config.yaml")
   -h, --help[=true|false]                                        help for trainsink
-      --http.bind string                                         Listen address without brackets (default "::")
+      --http.bind string                                         API listen address (IPv4 or IPv6) (default "[::]")
   -p, --http.port uint16                                         Listen port (default 8080)
       --log-level string                                         Logging level: debug, info, warn or error (default "info")
       --metrics.bind string                                      Metrics listen address (default "[::]")
