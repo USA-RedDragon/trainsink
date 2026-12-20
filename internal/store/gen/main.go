@@ -9,7 +9,7 @@ import (
 type runQuerier interface {
 	// SELECT pg_advisory_xact_lock(hashtextextended(@name,0))
 	LockName(name string) error
-	// SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('public.artifacts') AND conname='artifacts_uri_check') AND to_regprocedure('public.sync_metric_sequence()') IS NOT NULL
+	// SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('public.artifacts') AND conname='artifacts_uri_check') AND to_regprocedure('public.sync_metric_sequence()') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('public.metrics') AND tgname='metrics_permanent' AND tgenabled IN ('O','A'))
 	CurrentSchema() (bool, error)
 }
 

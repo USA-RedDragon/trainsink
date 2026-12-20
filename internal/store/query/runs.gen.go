@@ -145,10 +145,10 @@ func (r runDo) LockName(name string) (err error) {
 	return
 }
 
-// SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('public.artifacts') AND conname='artifacts_uri_check') AND to_regprocedure('public.sync_metric_sequence()') IS NOT NULL
+// SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('public.artifacts') AND conname='artifacts_uri_check') AND to_regprocedure('public.sync_metric_sequence()') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('public.metrics') AND tgname='metrics_permanent' AND tgenabled IN ('O','A'))
 func (r runDo) CurrentSchema() (result bool, err error) {
 	var generateSQL strings.Builder
-	generateSQL.WriteString("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('public.artifacts') AND conname='artifacts_uri_check') AND to_regprocedure('public.sync_metric_sequence()') IS NOT NULL ")
+	generateSQL.WriteString("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('public.artifacts') AND conname='artifacts_uri_check') AND to_regprocedure('public.sync_metric_sequence()') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('public.metrics') AND tgname='metrics_permanent' AND tgenabled IN ('O','A')) ")
 
 	var executeSQL *gorm.DB
 	executeSQL = r.UnderlyingDB().Raw(generateSQL.String()).Take(&result) // ignore_security_alert

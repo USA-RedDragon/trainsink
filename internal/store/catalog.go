@@ -12,6 +12,21 @@ import (
 
 const batchSize = 500
 
+// Keep only the most recent committed set, never misses or uncommitted IDs.
+// Replacing the entire immutable map bounds retention to one request.
+func (d *database) cached(names []string) map[string]int16 {
+	ids := d.catalog.Load()
+	if ids == nil || len(names) > len(*ids) {
+		return nil
+	}
+	for _, name := range names {
+		if _, ok := (*ids)[name]; !ok {
+			return nil
+		}
+	}
+	return *ids
+}
+
 func lookup(ctx context.Context, q *query.Query, names []string) (map[string]int16, error) {
 	ids := make(map[string]int16, len(names))
 	for batch := range slices.Chunk(names, batchSize) {

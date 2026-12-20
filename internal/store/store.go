@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/config"
@@ -61,7 +62,7 @@ type Artifact struct {
 }
 
 var (
-	ErrSchema       = errors.New("missing or outdated schema (runs.last_point_at and version 4 required)")
+	ErrSchema       = errors.New("missing or outdated schema (runs.last_point_at and version 5 required)")
 	ErrCatalogFull  = errors.New("metric catalog full")
 	ErrAmbiguousRun = errors.New("ambiguous run name")
 	ErrInvalidValue = errors.New("invalid value")
@@ -97,9 +98,11 @@ func collect(items []Iteration) (map[string]Run, []string) {
 }
 
 type database struct {
-	q      *query.Query
-	pool   *sql.DB
-	driver config.DatabaseDriver
+	q        *query.Query
+	pool     *sql.DB
+	driver   config.DatabaseDriver
+	verified atomic.Bool
+	catalog  atomic.Pointer[map[string]int16]
 }
 
 func (d *database) Close() { _ = d.pool.Close() }
@@ -138,14 +141,21 @@ func (d *database) checkSchema(ctx context.Context) error {
 
 func checkVersion(v query.ISchemaVersionDo) error {
 	row, err := v.Take()
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row.Version != 4) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row.Version != 5) {
 		return ErrSchema
 	}
 	return err
 }
 
 func (d *database) Write(ctx context.Context, items []Iteration) (int64, error) {
+	if !d.verified.Load() {
+		if err := d.Ready(ctx); err != nil {
+			return 0, err
+		}
+		d.verified.Store(true)
+	}
 	var count int64
+	var fresh map[string]int16
 	err := d.q.UnderlyingDB().WithContext(ctx).Transaction(func(db *gorm.DB) error {
 		tx := d.q.ForWrite(db)
 		runs, names := collect(items)
@@ -153,9 +163,13 @@ func (d *database) Write(ctx context.Context, items []Iteration) (int64, error) 
 		if err != nil {
 			return err
 		}
-		catalog, err := d.register(ctx, tx, names)
-		if err != nil {
-			return err
+		catalog := d.cached(names)
+		if catalog == nil && len(names) != 0 {
+			catalog, err = d.register(ctx, tx, names)
+			if err != nil {
+				return err
+			}
+			fresh = catalog
 		}
 		changed := make(map[int32]bool)
 		for _, item := range items {
@@ -184,6 +198,9 @@ func (d *database) Write(ctx context.Context, items []Iteration) (int64, error) 
 	}
 	if err != nil {
 		return 0, err
+	}
+	if fresh != nil {
+		d.catalog.Store(&fresh)
 	}
 	return count, nil
 }

@@ -156,6 +156,11 @@ func testMigrations(t *testing.T, db *testDB, st store.Store, h http.Handler) {
 	db.exec(t, `INSERT INTO evals
  SELECT id,17,'eval','holdout',0.6,0.4,0.8,10,'{"accepted":6}' FROM runs WHERE name='upgrade'`)
 	db.migrate(t, "004.sql")
+	missing()
+	if got := post(h, auth, iteration); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("write before catalog protection: %v", got)
+	}
+	db.migrate(t, "005.sql")
 	if got := get(h, "/readyz"); got.Code != http.StatusOK {
 		t.Fatal(got)
 	}
@@ -293,6 +298,7 @@ func testDatabase(t *testing.T, db *testDB) {
 	testUploadReplay(t, db, st)
 	testContention(t, h, db)
 	testRollback(t, h, db)
+	testPermanentMetrics(t, db)
 }
 
 func testArray(t *testing.T, h http.Handler, db *testDB) {
@@ -500,6 +506,8 @@ func testRollback(t *testing.T, h http.Handler, db *testDB) {
 	check(t, db, "SELECT count(*) FROM runs WHERE name='rollback'", 0)
 	check(t, db, `SELECT count(*) FROM metrics WHERE name='rollback_metric'`, 0)
 	check(t, db, `SELECT count(*) FROM points WHERE step=-42`, 0)
+	send(t, h, row)
+	check(t, db, `SELECT count(*) FROM points JOIN metrics ON metrics.id=metric_id WHERE metrics.name='rollback_metric'`, 1)
 	db.exec(t, `INSERT INTO runs(name,group_name) VALUES ('trial','b')`)
 	if got := post(h, auth, iteration); got.Code != http.StatusConflict {
 		t.Error(got)
