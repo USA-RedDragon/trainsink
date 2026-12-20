@@ -27,8 +27,7 @@ func (p *Postgres) Ready(ctx context.Context) error {
 	return err
 }
 
-// Open builds a pool without logging connection credentials.
-func Open(ctx context.Context, c config.DB) (*Postgres, error) {
+func newPostgres(c config.PostgresOptions) (Store, error) {
 	cfg, err := pgxpool.ParseConfig(c.DSN)
 	if err != nil {
 		return nil, errors.New("invalid PostgreSQL configuration")
@@ -43,7 +42,7 @@ func Open(ctx context.Context, c config.DB) (*Postgres, error) {
 			}
 		}
 	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		return nil, err
 	}

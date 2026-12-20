@@ -10,10 +10,10 @@ import (
 
 // Config is loaded from YAML, environment variables and flags.
 type Config struct {
-	LogLevel string   `name:"log-level" default:"info" description:"Logging level: debug, info, warn or error"`
-	HTTP     HTTP     `name:"http"`
-	DB       DB       `name:"db"`
-	Tokens   []string `name:"tokens" required:"true" secret:"true" description:"Accepted bearer tokens (comma-separated in the environment)"`
+	LogLevel    string      `name:"log-level" default:"info" description:"Logging level: debug, info, warn or error"`
+	HTTP        HTTP        `name:"http"`
+	Persistence Persistence `name:"persistence"`
+	Tokens      []string    `name:"tokens" required:"true" secret:"true" description:"Accepted bearer tokens (comma-separated in the environment)"`
 }
 
 // HTTP sets the listener address.
@@ -22,8 +22,25 @@ type HTTP struct {
 	Port uint16 `name:"port" short:"p" default:"8080" description:"Listen port"`
 }
 
-// DB configures PostgreSQL access.
-type DB struct {
+// Persistence selects the storage providers.
+type Persistence struct {
+	Database Database `name:"database"`
+}
+
+// DatabaseDriver names a supported database backend.
+type DatabaseDriver string
+
+// DatabaseDriverPostgres writes to PostgreSQL.
+const DatabaseDriverPostgres DatabaseDriver = "postgres"
+
+// Database selects a driver and its options.
+type Database struct {
+	Driver          DatabaseDriver  `name:"driver" default:"postgres" description:"Database driver (postgres)"`
+	PostgresOptions PostgresOptions `name:"postgres"`
+}
+
+// PostgresOptions configures PostgreSQL access.
+type PostgresOptions struct {
 	DSN        string `name:"dsn" required:"true" secret:"true" description:"PostgreSQL connection string"`
 	RequireTLS bool   `name:"require-tls" default:"true" description:"Reject plaintext connections, including fallback hosts"`
 }
@@ -35,7 +52,10 @@ func (c Config) Validate() error {
 	default:
 		return errors.New("invalid log level")
 	}
-	if strings.TrimSpace(c.DB.DSN) == "" {
+	if c.Persistence.Database.Driver != DatabaseDriverPostgres {
+		return errors.New("unknown database driver")
+	}
+	if strings.TrimSpace(c.Persistence.Database.PostgresOptions.DSN) == "" {
 		return errors.New("empty database DSN")
 	}
 	if len(c.Tokens) == 0 {

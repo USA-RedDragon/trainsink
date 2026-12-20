@@ -19,14 +19,8 @@ import (
 
 const validation = "validation"
 
-// Store checks readiness and commits each batch as a unit.
-type Store interface {
-	Ready(context.Context) error
-	Write(context.Context, []store.Iteration) (int64, error)
-}
-
 type server struct {
-	db       Store
+	db       store.Store
 	tokens   [][sha256.Size]byte
 	points   prometheus.Counter
 	requests *prometheus.CounterVec
@@ -34,7 +28,7 @@ type server struct {
 }
 
 // New returns a handler with its own token set and Prometheus registry.
-func New(db Store, tokens []string) http.Handler {
+func New(db store.Store, tokens []string) http.Handler {
 	s := &server{db: db,
 		points:   prometheus.NewCounter(prometheus.CounterOpts{Name: "trainsink_points_total", Help: "New or changed points committed."}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "trainsink_requests_total", Help: "Ingestion requests by endpoint and outcome."}, []string{"endpoint", "code", "reason"}),

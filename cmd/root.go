@@ -40,7 +40,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	}
 	slog.SetDefault(slog.New(tint.NewTextHandler(os.Stdout, &tint.Options{Level: level, NoColor: true})))
 	slog.Info("trainsink", "version", cmd.Version, "config", cfg.PrintConfig())
-	db, err := store.Open(ctx, cfg.DB)
+	db, err := store.New(cfg)
 	if err != nil {
 		return err
 	}

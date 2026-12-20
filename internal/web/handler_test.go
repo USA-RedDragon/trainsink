@@ -17,6 +17,8 @@ type fakeStore struct {
 	err    error
 }
 
+func (f *fakeStore) Close() {}
+
 func (f *fakeStore) Ready(context.Context) error { return f.err }
 func (f *fakeStore) Write(_ context.Context, items []store.Iteration) (int64, error) {
 	f.writes = append(f.writes, items)

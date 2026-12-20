@@ -25,16 +25,25 @@ type hTTPShadow struct {
 	Port *uint16 `json:"port" toml:"port" yaml:"port"`
 }
 
-type dBShadow struct {
+type postgresOptionsShadow struct {
 	DSN        *string `json:"dsn"         toml:"dsn"         yaml:"dsn"`
 	RequireTLS *bool   `json:"require-tls" toml:"require-tls" yaml:"require-tls"`
 }
 
+type databaseShadow struct {
+	Driver          *string                `json:"driver"   toml:"driver"   yaml:"driver"`
+	PostgresOptions *postgresOptionsShadow `json:"postgres" toml:"postgres" yaml:"postgres"`
+}
+
+type persistenceShadow struct {
+	Database *databaseShadow `json:"database" toml:"database" yaml:"database"`
+}
+
 type configShadow struct {
-	LogLevel *string     `json:"log-level" toml:"log-level" yaml:"log-level"`
-	HTTP     *hTTPShadow `json:"http"      toml:"http"      yaml:"http"`
-	DB       *dBShadow   `json:"db"        toml:"db"        yaml:"db"`
-	Tokens   *[]string   `json:"tokens"    toml:"tokens"    yaml:"tokens"`
+	LogLevel    *string            `json:"log-level"   toml:"log-level"   yaml:"log-level"`
+	HTTP        *hTTPShadow        `json:"http"        toml:"http"        yaml:"http"`
+	Persistence *persistenceShadow `json:"persistence" toml:"persistence" yaml:"persistence"`
+	Tokens      *[]string          `json:"tokens"      toml:"tokens"      yaml:"tokens"`
 }
 
 // ConfigSchema returns the generated schema for Config.
@@ -43,7 +52,7 @@ func ConfigSchema() *configulator.Schema[Config] {
 		ApplyDefaults: configApplyDefaults,
 		ApplyEnv:      configApplyEnv,
 		DecodeFile:    configDecodeFile,
-		Required:      []string{"db.dsn", "tokens"},
+		Required:      []string{"persistence.database.postgres.dsn", "tokens"},
 	}
 }
 
@@ -54,8 +63,10 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("http.bind", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Port = uint16(8080)
 	set("http.port", configulator.LayerDefault, "default tag")
-	cfg.DB.RequireTLS = true
-	set("db.require-tls", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Database.Driver = DatabaseDriver("postgres")
+	set("persistence.database.driver", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Database.PostgresOptions.RequireTLS = true
+	set("persistence.database.postgres.require-tls", configulator.LayerDefault, "default tag")
 	return nil
 }
 
@@ -85,14 +96,22 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 			set("http.port", configulator.LayerFile, file)
 		}
 	}
-	if s.DB != nil {
-		if s.DB.DSN != nil {
-			cfg.DB.DSN = *s.DB.DSN
-			set("db.dsn", configulator.LayerFile, file)
-		}
-		if s.DB.RequireTLS != nil {
-			cfg.DB.RequireTLS = *s.DB.RequireTLS
-			set("db.require-tls", configulator.LayerFile, file)
+	if s.Persistence != nil {
+		if s.Persistence.Database != nil {
+			if s.Persistence.Database.Driver != nil {
+				cfg.Persistence.Database.Driver = DatabaseDriver(*s.Persistence.Database.Driver)
+				set("persistence.database.driver", configulator.LayerFile, file)
+			}
+			if s.Persistence.Database.PostgresOptions != nil {
+				if s.Persistence.Database.PostgresOptions.DSN != nil {
+					cfg.Persistence.Database.PostgresOptions.DSN = *s.Persistence.Database.PostgresOptions.DSN
+					set("persistence.database.postgres.dsn", configulator.LayerFile, file)
+				}
+				if s.Persistence.Database.PostgresOptions.RequireTLS != nil {
+					cfg.Persistence.Database.PostgresOptions.RequireTLS = *s.Persistence.Database.PostgresOptions.RequireTLS
+					set("persistence.database.postgres.require-tls", configulator.LayerFile, file)
+				}
+			}
 		}
 	}
 	if s.Tokens != nil {
@@ -124,22 +143,26 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.HTTP.Port = uint16(p)
 		set("http.port", configulator.LayerEnv, n)
 	}
-	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "db", "dsn"); ok {
-		cfg.DB.DSN = v
-		set("db.dsn", configulator.LayerEnv, n)
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "driver"); ok {
+		cfg.Persistence.Database.Driver = DatabaseDriver(v)
+		set("persistence.database.driver", configulator.LayerEnv, n)
 	}
-	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "db", "require-tls"); ok {
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "postgres", "dsn"); ok {
+		cfg.Persistence.Database.PostgresOptions.DSN = v
+		set("persistence.database.postgres.dsn", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "postgres", "require-tls"); ok {
 		p, err := strconv.ParseBool(v)
 		if err != nil {
 			return &configulator.ParseError{
 				Err:    err,
-				Path:   "db.require-tls",
+				Path:   "persistence.database.postgres.require-tls",
 				Source: n,
 				Value:  v,
 			}
 		}
-		cfg.DB.RequireTLS = p
-		set("db.require-tls", configulator.LayerEnv, n)
+		cfg.Persistence.Database.PostgresOptions.RequireTLS = p
+		set("persistence.database.postgres.require-tls", configulator.LayerEnv, n)
 	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "tokens"); ok {
 		lst := impl.SplitList(v, ec.ArraySeparator)
@@ -162,11 +185,12 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"log-level",
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
-		"db" + o.Separator + "dsn",
-		"db" + o.Separator + "require-tls",
+		"persistence" + o.Separator + "database" + o.Separator + "driver",
+		"persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "dsn",
+		"persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "require-tls",
 		"tokens",
 	}
-	shorts := []string{"", "", "p", "", "", ""}
+	shorts := []string{"", "", "p", "", "", "", ""}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
 			return &configulator.FlagConflictError{
@@ -193,9 +217,10 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level: debug, info, warn or error")
 	fs.String(names[1], "::", "Listen address without brackets")
 	fs.Uint16P(names[2], "p", 8080, "Listen port")
-	fs.String(names[3], "", "PostgreSQL connection string")
-	fs.Bool(names[4], true, "Reject plaintext connections, including fallback hosts")
-	fs.StringSlice(names[5], nil, "Accepted bearer tokens (comma-separated in the environment)")
+	fs.String(names[3], "postgres", "Database driver (postgres)")
+	fs.String(names[4], "", "PostgreSQL connection string")
+	fs.Bool(names[5], true, "Reject plaintext connections, including fallback hosts")
+	fs.StringSlice(names[6], nil, "Accepted bearer tokens (comma-separated in the environment)")
 	return nil
 }
 
@@ -236,29 +261,41 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		cfg.HTTP.Port = v
 		set("http.port", configulator.LayerCLI, "--"+n)
 	}
-	if n := "db" + o.Separator + "dsn"; fs.Changed(n) {
+	if n := "persistence" + o.Separator + "database" + o.Separator + "driver"; fs.Changed(n) {
 		v, err := fs.GetString(n)
 		if err != nil {
 			return &configulator.ParseError{
 				Err:    err,
-				Path:   "db.dsn",
+				Path:   "persistence.database.driver",
 				Source: "--" + n,
 			}
 		}
-		cfg.DB.DSN = v
-		set("db.dsn", configulator.LayerCLI, "--"+n)
+		cfg.Persistence.Database.Driver = DatabaseDriver(v)
+		set("persistence.database.driver", configulator.LayerCLI, "--"+n)
 	}
-	if n := "db" + o.Separator + "require-tls"; fs.Changed(n) {
+	if n := "persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "dsn"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.database.postgres.dsn",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Database.PostgresOptions.DSN = v
+		set("persistence.database.postgres.dsn", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "require-tls"; fs.Changed(n) {
 		v, err := fs.GetBool(n)
 		if err != nil {
 			return &configulator.ParseError{
 				Err:    err,
-				Path:   "db.require-tls",
+				Path:   "persistence.database.postgres.require-tls",
 				Source: "--" + n,
 			}
 		}
-		cfg.DB.RequireTLS = v
-		set("db.require-tls", configulator.LayerCLI, "--"+n)
+		cfg.Persistence.Database.PostgresOptions.RequireTLS = v
+		set("persistence.database.postgres.require-tls", configulator.LayerCLI, "--"+n)
 	}
 	if n := "tokens"; fs.Changed(n) {
 		v, err := fs.GetStringSlice(n)
@@ -325,7 +362,7 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 				}
 				s.HTTP = &sub
 			}
-		case "db":
+		case "persistence":
 			if dec.PeekKind() == jsontext.KindNull {
 				if _, err := dec.ReadToken(); err != nil {
 					return err
@@ -336,13 +373,13 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 					return err
 				}
 				if open.Kind() != jsontext.KindBeginObject {
-					return configJSONError("db", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+					return configJSONError("persistence", open, fmt.Errorf("expected an object, got %v", open.Kind()))
 				}
-				var sub dBShadow
-				if err := sub.decodeJSON(dec, "db"); err != nil {
+				var sub persistenceShadow
+				if err := sub.decodeJSON(dec, "persistence"); err != nil {
 					return err
 				}
-				s.DB = &sub
+				s.Persistence = &sub
 			}
 		case "tokens":
 			if err := func() error {
@@ -454,7 +491,104 @@ func (s *hTTPShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 
 // decodeJSON decodes the members of an object whose opening brace has
 // been read. path is the object's dotted path.
-func (s *dBShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+func (s *persistenceShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "database":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".database", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub databaseShadow
+				if err := sub.decodeJSON(dec, path+".database"); err != nil {
+					return err
+				}
+				s.Database = &sub
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *databaseShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "driver":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Driver = &str
+			default:
+				return configJSONError(path+".driver", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "postgres":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".postgres", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub postgresOptionsShadow
+				if err := sub.decodeJSON(dec, path+".postgres"); err != nil {
+					return err
+				}
+				s.PostgresOptions = &sub
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *postgresOptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
@@ -527,8 +661,9 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "log-level = %v\n", c.LogLevel)
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
-	b.WriteString("db.dsn = (redacted)\n")
-	fmt.Fprintf(&b, "db.require-tls = %v\n", c.DB.RequireTLS)
+	fmt.Fprintf(&b, "persistence.database.driver = %v\n", c.Persistence.Database.Driver)
+	b.WriteString("persistence.database.postgres.dsn = (redacted)\n")
+	fmt.Fprintf(&b, "persistence.database.postgres.require-tls = %v\n", c.Persistence.Database.PostgresOptions.RequireTLS)
 	b.WriteString("tokens = (redacted)\n")
 	return b.String()
 }

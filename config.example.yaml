@@ -6,10 +6,14 @@ http:
   bind: "::"
   # Listen port
   port: 8080
-db:
-  # PostgreSQL connection string
-  # dsn: "(secret)"
-  # Reject plaintext connections, including fallback hosts
-  require-tls: true
+persistence:
+  database:
+    # Database driver (postgres)
+    driver: "postgres"
+    postgres:
+      # PostgreSQL connection string
+      # dsn: "(secret)"
+      # Reject plaintext connections, including fallback hosts
+      require-tls: true
 # Accepted bearer tokens (comma-separated in the environment)
 # tokens: "(secret)"
