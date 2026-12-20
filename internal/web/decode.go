@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json/v2"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -10,7 +11,7 @@ import (
 )
 
 var (
-	uriPattern = regexp.MustCompile(`^s3://[a-z0-9.-]+/[^?#\s]+$`)
+	uriPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:([a-zA-Z0-9._~!$&'()*+,;=:@/\[\]-]|%[a-fA-F0-9]{2})+$`)
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -22,8 +23,12 @@ func validate(item store.Iteration) string {
 		if strings.TrimSpace(a.Kind) == "" || a.Bytes == nil || *a.Bytes < 0 {
 			return "artifact requires kind and nonnegative bytes"
 		}
-		if !uriPattern.MatchString(a.URI) || !shaPattern.MatchString(a.SHA256) {
-			return "expected an unsigned s3:// URI and lowercase SHA-256 digest"
+		u, err := url.Parse(a.URI)
+		if err != nil || u.User != nil || !uriPattern.MatchString(a.URI) {
+			return "expected an absolute URI without userinfo, query or fragment"
+		}
+		if !shaPattern.MatchString(a.SHA256) {
+			return "expected a lowercase SHA-256 digest"
 		}
 		return ""
 	}

@@ -4,7 +4,7 @@
 
 trainsink receives training metrics, evaluations and artifact metadata over HTTP and writes them to PostgreSQL for Grafana. It does not store model files.
 
-Apply [the schema](internal/web/testdata/001.sql) to a `trainmetrics` database owned by the `trainmetrics` role, then apply [migration 002](migrations/002.sql) as the owner. Skip the initial schema if the tables already exist. The service never runs migrations.
+Apply [the schema](internal/web/testdata/001.sql) to a `trainmetrics` database owned by the `trainmetrics` role, then apply [migration 002](migrations/002.sql) and [migration 003](migrations/003.sql) in order as the owner. Skip the initial schema if the tables already exist. The service never runs migrations.
 
 Build with `go build .`. Supply `TRAINSINK_DB_DSN` and `TRAINSINK_TOKENS` through a secret manager, then start `./trainsink`. Use `sslmode=verify-full` and point `sslrootcert` at the mounted database CA. The scratch image has no system CA bundle. Terminate HTTPS at a trusted reverse proxy and restrict access to probes and metrics.
 

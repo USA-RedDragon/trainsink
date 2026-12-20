@@ -2,15 +2,18 @@ package web_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/USA-RedDragon/trainsink/internal/web"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -94,12 +97,14 @@ func TestPostgres(t *testing.T) {
 	if got := get(h, "/readyz"); got.Code != http.StatusServiceUnavailable || !strings.Contains(got.Body.String(), "last_point_at") {
 		t.Error(got)
 	}
-	migration, err := os.ReadFile("../../migrations/002.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(t.Context(), string(migration)); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{"../../migrations/002.sql", "../../migrations/003.sql"} {
+		migration, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(t.Context(), string(migration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := get(h, "/readyz"); got.Code != http.StatusOK {
 		t.Error(got)
@@ -196,11 +201,39 @@ func testArtifacts(t *testing.T, h http.Handler, db *pgxpool.Pool) {
 	}
 	check(t, db, `SELECT count(*) FROM artifacts WHERE bytes=256 AND meta->>'format'='bin'`, 1)
 	check(t, db, "SELECT count(*) FROM artifacts", 1)
-	for _, invalid := range []string{strings.Replace(body, "/a", "/a?signature=secret", 1), strings.Replace(body, "512", "-1", 1), strings.Replace(body, "aaaa", "Z", 1), strings.Replace(body, "s3://", "s3://key@", 1)} {
+	for _, invalid := range []string{strings.Replace(body, "512", "-1", 1), strings.Replace(body, "aaaa", "Z", 1)} {
 		if got := request(h, path, auth, invalid); got.Code != http.StatusBadRequest {
 			t.Error(got)
 		}
 	}
+	testArtifactURIs(t, h, db, body)
+}
+
+func testArtifactURIs(t *testing.T, h http.Handler, db *pgxpool.Pool, body string) {
+	t.Helper()
+	valid := []string{"gs://example.com/a", "https://example.com/model%20A", "file:///models/a", "urn:example:asset", "custom+data.1://example.com/path@record", "DATA:abc%2Fxyz"}
+	invalid := []string{"relative/path", "//example.com/a", "https://example.com/a?signature=temporary", "https://example.com/a#part", "https://user:pass@example.com/a", "https://user@example.com/a", "file:///a b", "urn:example:%xx", "1bad:xyz"}
+	for _, uri := range append(valid, invalid...) {
+		want := http.StatusOK
+		if slices.Contains(invalid, uri) {
+			want = http.StatusBadRequest
+		}
+		payload := strings.Replace(body, "s3://example.com/a", uri, 1)
+		if got := request(h, "/v1/artifacts", auth, payload); got.Code != want {
+			t.Errorf("%s HTTP %d, want %d", uri, got.Code, want)
+		}
+		_, err := db.Exec(t.Context(), `INSERT INTO artifacts(run_id,step,kind,uri,sha256,bytes)
+ SELECT id,7,'direct',$1,repeat('a',64),512 FROM runs WHERE name='trial'`, uri)
+		if want == http.StatusOK {
+			if err != nil {
+				t.Errorf("%s SQL: %v", uri, err)
+			}
+		} else if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.ConstraintName != "artifacts_uri_check" {
+			t.Errorf("%s SQL: expected URI constraint, got %v", uri, err)
+		}
+	}
+	check(t, db, "SELECT count(*) FROM artifacts WHERE kind='checkpoint'", len(valid)+1)
+
 }
 
 func get(h http.Handler, path string) *httptest.ResponseRecorder {
@@ -233,6 +266,7 @@ func testOperations(t *testing.T, h http.Handler, db *pgxpool.Pool) {
 		}
 	}
 }
+
 func testRollback(t *testing.T, h http.Handler, db *pgxpool.Pool) {
 	t.Helper()
 	if _, err := db.Exec(t.Context(), `ALTER TABLE points ADD CONSTRAINT fail_commit CHECK (step <> -42)`); err != nil {
