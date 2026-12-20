@@ -122,6 +122,14 @@ Only PostgreSQL needs dynamic SQL in the generated interfaces: `LockName` takes 
 
 MySQL uses byte-exact indexed keys. Limits in bytes are 2,048 for run and metric names, 2,049 for evaluation names, 512 for artifact kinds and 2,500 for URIs.
 
+## Rolling updates
+
+On SIGTERM or interrupt the API returns `503` from `/readyz` but continues accepting requests for `http.drain-delay` (default 5 seconds). Set the delay above the load balancer's endpoint propagation time. The API, metrics and profiling servers then stop accepting connections and shut down concurrently. An active request keeps its own context and has up to `http.shutdown-timeout` (default 2 minutes) to finish. At the deadline the server closes remaining connections and allows a bounded interval for temporary file cleanup and multipart aborts. A forced close can interrupt a response after commit. Retry the original batch or upload against a ready replica, never a reconstructed payload.
+
+For Kubernetes, use at least two replicas, a rolling update with `maxUnavailable: 0` and `maxSurge: 1`, and a PodDisruptionBudget with `minAvailable: 1` for two replicas. Probe `/readyz` for readiness and `/healthz` for liveness. Let Kubernetes send SIGTERM directly to the process. No `preStop` sleep is needed. If a pre-stop hook is required, include its runtime in the grace period; it runs before SIGTERM. Set `terminationGracePeriodSeconds` above the hook, drain delay, shutdown timeout and cleanup allowance combined (for example, 180 seconds with the defaults and no hook).
+
+Replicas must share the same database and object namespace. Use PostgreSQL or MySQL/MariaDB and a shared S3 bucket for multiple nodes. Do not put SQLite WAL files on a network filesystem or use separate local upload directories across replicas. Roll only schema-compatible versions; migration 004 requires a coordinated upgrade.
+
 ## Failures and monitoring
 
 - `400`: fix the payload. Conflicting values for the same point in one request, unknown fields, duplicate JSON names, null metric values, NaN, infinity and numeric overflow are rejected, not skipped. Count nonfinite samples on the trainer and send the count as an ordinary metric.
@@ -140,7 +148,7 @@ MySQL uses byte-exact indexed keys. Limits in bytes are 2,048 for run and metric
 | Idle connection | <!-- docgen:const pkg=cmd name=idleTimeout -->`1m0s`<!-- /docgen:const --> |
 | Readiness query | <!-- docgen:const pkg=internal/web name=readyTimeout -->`2s`<!-- /docgen:const --> |
 | Store transaction | <!-- docgen:const pkg=internal/web name=writeTimeout -->`20s`<!-- /docgen:const --> |
-| Graceful shutdown | <!-- docgen:const pkg=cmd name=shutdownTimeout -->`35s`<!-- /docgen:const --> |
+| Forced-close cleanup allowance | <!-- docgen:const pkg=cmd name=cleanupTimeout -->`16s`<!-- /docgen:const --> |
 
 GET <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> checks the process. GET <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> checks migration 004, including `runs.last_point_at` and the named evaluation fields. The optional metrics listener serves only GET <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const -->. The profiling listener serves Go profiles at `/debug/pprof/` on a separate port. Both listeners are disabled by default. Configure trusted proxy addresses or networks separately; only their `X-Forwarded-For` hops contribute to the logged client address. Keep both listeners off public networks.
 

@@ -130,6 +130,8 @@ Settings override defaults in this order: [YAML file](config.example.yaml), envi
 | Key                                         | Type           | Default       | Environment                                           | Flag                                          | Description                                                                     |
 |---------------------------------------------|----------------|---------------|-------------------------------------------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
 | `log-level`                                 | string         | `info`        | `TRAINSINK_LOG_LEVEL`                                 | `--log-level`                                 | Logging level: debug, info, warn or error                                       |
+| `http.drain-delay`                          | string         | `5s`          | `TRAINSINK_HTTP_DRAIN_DELAY`                          | `--http.drain-delay`                          | Keep serving after readiness fails during shutdown                              |
+| `http.shutdown-timeout`                     | string         | `2m`          | `TRAINSINK_HTTP_SHUTDOWN_TIMEOUT`                     | `--http.shutdown-timeout`                     | Time allowed for in-flight requests after draining                              |
 | `http.bind`                                 | string         | `[::]`        | `TRAINSINK_HTTP_BIND`                                 | `--http.bind`                                 | API listen address (IPv4 or IPv6)                                               |
 | `http.port`                                 | integer        | `8080`        | `TRAINSINK_HTTP_PORT`                                 | `-p`, `--http.port`                           | Listen port                                                                     |
 | `metrics.enabled`                           | boolean        | `false`       | `TRAINSINK_METRICS_ENABLED`                           | `--metrics.enabled`                           | Serve Prometheus metrics on a separate listener                                 |
@@ -172,7 +174,9 @@ Flags:
   -c, --config string                                            config file (default "config.yaml")
   -h, --help[=true|false]                                        help for trainsink
       --http.bind string                                         API listen address (IPv4 or IPv6) (default "[::]")
+      --http.drain-delay duration                                Keep serving after readiness fails during shutdown (default 5s)
   -p, --http.port uint16                                         Listen port (default 8080)
+      --http.shutdown-timeout duration                           Time allowed for in-flight requests after draining (default 2m0s)
       --log-level string                                         Logging level: debug, info, warn or error (default "info")
       --metrics.bind string                                      Metrics listen address (default "[::]")
       --metrics.enabled[=true|false]                             Serve Prometheus metrics on a separate listener
@@ -204,6 +208,10 @@ Flags:
 <!-- /docgen:usage -->
 
 </details>
+
+## Shutdown
+
+On SIGTERM the readiness probe fails immediately. The server still handles requests for `http.drain-delay`, then waits up to `http.shutdown-timeout` for active transfers and writes. See [rolling updates](DESIGN.md#rolling-updates) for client retries and Kubernetes settings.
 
 ## Development
 

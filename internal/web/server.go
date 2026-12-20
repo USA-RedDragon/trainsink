@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/storage"
@@ -47,8 +48,12 @@ type server struct {
 // Handler keeps the public API separate from its private Prometheus registry.
 type Handler struct {
 	http.Handler
-	Metrics http.Handler
+	Metrics  http.Handler
+	draining atomic.Bool
 }
+
+// Drain removes the replica from readiness without interrupting traffic.
+func (h *Handler) Drain() { h.draining.Store(true) }
 
 // New returns a handler with its own token set and Prometheus registry.
 func New(db store.Store, tokens []string) *Handler {
@@ -71,7 +76,14 @@ func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) *H
 	metrics := http.NewServeMux()
 	metrics.Handle("GET "+metricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET "+readyPath, s.ready)
+	h := &Handler{Metrics: metrics}
+	mux.HandleFunc("GET "+readyPath, func(w http.ResponseWriter, r *http.Request) {
+		if h.draining.Load() {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
+		s.ready(w, r)
+	})
 	for _, route := range []string{batchPath, evalsPath, artifactsPath} {
 		endpoint := path.Base(route)
 		mux.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +105,8 @@ func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) *H
 		}
 		mux.ServeHTTP(w, r)
 	})
-	return &Handler{Handler: api, Metrics: metrics}
+	h.Handler = api
+	return h
 }
 
 func (s *server) ready(w http.ResponseWriter, r *http.Request) {

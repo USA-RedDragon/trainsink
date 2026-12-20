@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 //go:generate go tool configulator -type Config
@@ -20,8 +21,10 @@ type Config struct {
 
 // HTTP sets the listener address.
 type HTTP struct {
-	Bind string `name:"bind" default:"[::]" description:"API listen address (IPv4 or IPv6)"`
-	Port uint16 `name:"port" short:"p" default:"8080" description:"Listen port"`
+	DrainDelay      time.Duration `name:"drain-delay" default:"5s" description:"Keep serving after readiness fails during shutdown"`
+	ShutdownTimeout time.Duration `name:"shutdown-timeout" default:"2m" description:"Time allowed for in-flight requests after draining"`
+	Bind            string        `name:"bind" default:"[::]" description:"API listen address (IPv4 or IPv6)"`
+	Port            uint16        `name:"port" short:"p" default:"8080" description:"Listen port"`
 }
 
 // Persistence selects the storage providers.
@@ -66,6 +69,9 @@ type SQLiteOptions struct {
 
 // Validate checks the effective settings.
 func (c Config) Validate() error {
+	if c.HTTP.DrainDelay < 0 || c.HTTP.ShutdownTimeout <= 0 {
+		return errors.New("drain delay must be nonnegative and shutdown timeout positive")
+	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":
 	default:

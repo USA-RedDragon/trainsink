@@ -33,6 +33,7 @@ func requestStatus(t *testing.T, addr, path string, want int) {
 func TestSeparateListeners(t *testing.T) {
 	t.Parallel()
 	var cfg config.Config
+	cfg.HTTP.ShutdownTimeout = time.Second
 	cfg.HTTP.Bind = "127.0.0.1"
 	cfg.Metrics.Bind = cfg.HTTP.Bind
 	cfg.PProf.Bind = cfg.HTTP.Bind

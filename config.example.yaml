@@ -2,6 +2,10 @@
 # Logging level: debug, info, warn or error
 log-level: "info"
 http:
+  # Keep serving after readiness fails during shutdown
+  drain-delay: "5s"
+  # Time allowed for in-flight requests after draining
+  shutdown-timeout: "2m"
   # API listen address (IPv4 or IPv6)
   bind: "[::]"
   # Listen port

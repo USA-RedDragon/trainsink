@@ -21,7 +21,7 @@ const (
 	readTimeout     = 10 * time.Second
 	responseTimeout = 35 * time.Second
 	idleTimeout     = time.Minute
-	shutdownTimeout = 35 * time.Second
+	cleanupTimeout  = 16 * time.Second
 )
 
 // NewCommand returns the root command.

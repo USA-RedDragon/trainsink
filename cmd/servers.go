@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/config"
 	"github.com/USA-RedDragon/trainsink/internal/web"
@@ -71,7 +72,13 @@ func clientAddress(r *http.Request, networks []netip.Prefix) netip.Addr {
 }
 
 func start(ctx context.Context, cfg *config.Config, api *web.Handler) ([]string, <-chan error, error) {
-	specs := []listener{{name: "api", bind: cfg.HTTP.Bind, port: cfg.HTTP.Port, handler: api}}
+	var active sync.RWMutex
+	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active.RLock()
+		defer active.RUnlock()
+		api.ServeHTTP(w, r)
+	})
+	specs := []listener{{name: "api", bind: cfg.HTTP.Bind, port: cfg.HTTP.Port, handler: public}}
 	if m := cfg.Metrics; m.Enabled {
 		specs = append(specs, listener{"metrics", m.Bind, m.Port, api.Metrics, m.TrustedProxies})
 	}
@@ -111,10 +118,29 @@ func start(ctx context.Context, cfg *config.Config, api *web.Handler) ([]string,
 		select {
 		case err = <-errs:
 		case <-ctx.Done():
+			api.Drain()
+			if cfg.HTTP.DrainDelay > 0 {
+				<-time.After(cfg.HTTP.DrainDelay)
+			}
 		}
-		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 		defer cancel()
-		done <- errors.Join(err, shutdown(stop, servers))
+		shutdownErr := shutdown(stop, servers)
+		if shutdownErr != nil {
+			// Close interrupts reads, but upload cleanup runs in the request goroutine.
+			cleaned := make(chan struct{})
+			go func() {
+				active.Lock()
+				defer active.Unlock()
+				close(cleaned)
+			}()
+			select {
+			case <-cleaned:
+			case <-time.After(cleanupTimeout):
+				slog.Warn("artifact cleanup timed out")
+			}
+		}
+		done <- errors.Join(err, shutdownErr)
 	}()
 	return addrs, done, nil
 }

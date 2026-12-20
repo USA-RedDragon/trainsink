@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
 	cpflag "github.com/USA-RedDragon/configulator/v2/flags/pflag"
@@ -21,8 +22,10 @@ import (
 )
 
 type hTTPShadow struct {
-	Bind *string `json:"bind" toml:"bind" yaml:"bind"`
-	Port *uint16 `json:"port" toml:"port" yaml:"port"`
+	DrainDelay      *impl.Duration `json:"drain-delay"      toml:"drain-delay"      yaml:"drain-delay"`
+	ShutdownTimeout *impl.Duration `json:"shutdown-timeout" toml:"shutdown-timeout" yaml:"shutdown-timeout"`
+	Bind            *string        `json:"bind"             toml:"bind"             yaml:"bind"`
+	Port            *uint16        `json:"port"             toml:"port"             yaml:"port"`
 }
 
 type metricsShadow struct {
@@ -108,6 +111,10 @@ func ConfigSchema() *configulator.Schema[Config] {
 func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) error {
 	cfg.LogLevel = "info"
 	set("log-level", configulator.LayerDefault, "default tag")
+	cfg.HTTP.DrainDelay = time.Duration(int64(5000000000))
+	set("http.drain-delay", configulator.LayerDefault, "default tag")
+	cfg.HTTP.ShutdownTimeout = time.Duration(int64(120000000000))
+	set("http.shutdown-timeout", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Bind = "[::]"
 	set("http.bind", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Port = uint16(8080)
@@ -162,6 +169,28 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		set("log-level", configulator.LayerFile, file)
 	}
 	if s.HTTP != nil {
+		if s.HTTP.DrainDelay != nil {
+			v, ok := s.HTTP.DrainDelay.Value()
+			if !ok {
+				return &configulator.OpaqueSpellingError{
+					Hint: "\"30s\"",
+					Path: "http.drain-delay",
+				}
+			}
+			cfg.HTTP.DrainDelay = v
+			set("http.drain-delay", configulator.LayerFile, file)
+		}
+		if s.HTTP.ShutdownTimeout != nil {
+			v, ok := s.HTTP.ShutdownTimeout.Value()
+			if !ok {
+				return &configulator.OpaqueSpellingError{
+					Hint: "\"30s\"",
+					Path: "http.shutdown-timeout",
+				}
+			}
+			cfg.HTTP.ShutdownTimeout = v
+			set("http.shutdown-timeout", configulator.LayerFile, file)
+		}
 		if s.HTTP.Bind != nil {
 			cfg.HTTP.Bind = *s.HTTP.Bind
 			set("http.bind", configulator.LayerFile, file)
@@ -298,6 +327,32 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "log-level"); ok {
 		cfg.LogLevel = v
 		set("log-level", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "http", "drain-delay"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.drain-delay",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.HTTP.DrainDelay = d
+		set("http.drain-delay", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "http", "shutdown-timeout"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.shutdown-timeout",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.HTTP.ShutdownTimeout = d
+		set("http.shutdown-timeout", configulator.LayerEnv, n)
 	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "http", "bind"); ok {
 		cfg.HTTP.Bind = v
@@ -514,6 +569,8 @@ func ConfigPFlagHooks() cpflag.Hooks[Config] {
 func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	names := []string{
 		"log-level",
+		"http" + o.Separator + "drain-delay",
+		"http" + o.Separator + "shutdown-timeout",
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
 		"metrics" + o.Separator + "enabled",
@@ -542,7 +599,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"persistence" + o.Separator + "uploads" + o.Separator + "max-bytes",
 		"tokens",
 	}
-	shorts := []string{"", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
+	shorts := []string{"", "", "", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
 			return &configulator.FlagConflictError{
@@ -567,33 +624,35 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		}
 	}
 	fs.String(names[0], "info", "Logging level: debug, info, warn or error")
-	fs.String(names[1], "[::]", "API listen address (IPv4 or IPv6)")
-	fs.Uint16P(names[2], "p", 8080, "Listen port")
-	fs.Bool(names[3], false, "Serve Prometheus metrics on a separate listener")
-	fs.String(names[4], "[::]", "Metrics listen address")
-	fs.Uint16(names[5], 9000, "Metrics listen port")
-	fs.StringSlice(names[6], nil, "Proxy IPs or CIDRs trusted for metrics client addresses")
-	fs.Bool(names[7], false, "Serve Go profiles on a separate listener")
-	fs.String(names[8], "[::]", "Profiling listen address")
-	fs.Uint16(names[9], 6060, "Profiling listen port")
-	fs.StringSlice(names[10], nil, "Proxy IPs or CIDRs trusted for profiling client addresses")
-	fs.String(names[11], "postgres", "Database driver (postgres, mysql or sqlite)")
-	fs.String(names[12], "", "PostgreSQL connection string")
-	fs.Bool(names[13], true, "Reject plaintext connections, including fallback hosts")
-	fs.String(names[14], "", "MySQL connection string")
-	fs.Bool(names[15], true, "Reject plaintext connections and fallback to plaintext")
-	fs.String(names[16], "", "SQLite database file path")
-	fs.String(names[17], "filesystem", "Upload storage driver (filesystem or s3)")
-	fs.String(names[18], "uploads", "Directory for uploaded files")
-	fs.String(names[19], "", "Optional S3 endpoint URL")
-	fs.String(names[20], "us-east-1", "S3 signing region")
-	fs.String(names[21], "", "S3 bucket for uploads")
-	fs.Bool(names[22], false, "Use path-style S3 addressing")
-	fs.String(names[23], "", "Optional static S3 access key ID")
-	fs.String(names[24], "", "Optional static S3 secret access key")
-	fs.Int64(names[25], 16777216, "S3 multipart upload part size in bytes (5 MiB to 5 GiB)")
-	fs.Int64(names[26], 10737418240, "Maximum bytes per upload")
-	fs.StringSlice(names[27], nil, "Accepted bearer tokens (comma-separated in the environment)")
+	fs.Duration(names[1], time.Duration(int64(5000000000)), "Keep serving after readiness fails during shutdown")
+	fs.Duration(names[2], time.Duration(int64(120000000000)), "Time allowed for in-flight requests after draining")
+	fs.String(names[3], "[::]", "API listen address (IPv4 or IPv6)")
+	fs.Uint16P(names[4], "p", 8080, "Listen port")
+	fs.Bool(names[5], false, "Serve Prometheus metrics on a separate listener")
+	fs.String(names[6], "[::]", "Metrics listen address")
+	fs.Uint16(names[7], 9000, "Metrics listen port")
+	fs.StringSlice(names[8], nil, "Proxy IPs or CIDRs trusted for metrics client addresses")
+	fs.Bool(names[9], false, "Serve Go profiles on a separate listener")
+	fs.String(names[10], "[::]", "Profiling listen address")
+	fs.Uint16(names[11], 6060, "Profiling listen port")
+	fs.StringSlice(names[12], nil, "Proxy IPs or CIDRs trusted for profiling client addresses")
+	fs.String(names[13], "postgres", "Database driver (postgres, mysql or sqlite)")
+	fs.String(names[14], "", "PostgreSQL connection string")
+	fs.Bool(names[15], true, "Reject plaintext connections, including fallback hosts")
+	fs.String(names[16], "", "MySQL connection string")
+	fs.Bool(names[17], true, "Reject plaintext connections and fallback to plaintext")
+	fs.String(names[18], "", "SQLite database file path")
+	fs.String(names[19], "filesystem", "Upload storage driver (filesystem or s3)")
+	fs.String(names[20], "uploads", "Directory for uploaded files")
+	fs.String(names[21], "", "Optional S3 endpoint URL")
+	fs.String(names[22], "us-east-1", "S3 signing region")
+	fs.String(names[23], "", "S3 bucket for uploads")
+	fs.Bool(names[24], false, "Use path-style S3 addressing")
+	fs.String(names[25], "", "Optional static S3 access key ID")
+	fs.String(names[26], "", "Optional static S3 secret access key")
+	fs.Int64(names[27], 16777216, "S3 multipart upload part size in bytes (5 MiB to 5 GiB)")
+	fs.Int64(names[28], 10737418240, "Maximum bytes per upload")
+	fs.StringSlice(names[29], nil, "Accepted bearer tokens (comma-separated in the environment)")
 	return nil
 }
 
@@ -609,6 +668,30 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.LogLevel = v
 		set("log-level", configulator.LayerCLI, "--"+n)
+	}
+	if n := "http" + o.Separator + "drain-delay"; fs.Changed(n) {
+		v, err := fs.GetDuration(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.drain-delay",
+				Source: "--" + n,
+			}
+		}
+		cfg.HTTP.DrainDelay = v
+		set("http.drain-delay", configulator.LayerCLI, "--"+n)
+	}
+	if n := "http" + o.Separator + "shutdown-timeout"; fs.Changed(n) {
+		v, err := fs.GetDuration(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.shutdown-timeout",
+				Source: "--" + n,
+			}
+		}
+		cfg.HTTP.ShutdownTimeout = v
+		set("http.shutdown-timeout", configulator.LayerCLI, "--"+n)
 	}
 	if n := "http" + o.Separator + "bind"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -1108,6 +1191,38 @@ func (s *hTTPShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			return nil
 		}
 		switch key := tok.String(); key {
+		case "drain-delay":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				var slot impl.Duration
+				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
+					return configJSONError(path+".drain-delay", v, err)
+				}
+				s.DrainDelay = &slot
+			default:
+				return configJSONError(path+".drain-delay", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
+			}
+		case "shutdown-timeout":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				var slot impl.Duration
+				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
+					return configJSONError(path+".shutdown-timeout", v, err)
+				}
+				s.ShutdownTimeout = &slot
+			default:
+				return configJSONError(path+".shutdown-timeout", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
+			}
 		case "bind":
 			v, err := dec.ReadToken()
 			if err != nil {
@@ -1932,6 +2047,8 @@ func configJSONError(path string, v jsontext.Token, err error) error {
 func (c Config) PrintConfig() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "log-level = %v\n", c.LogLevel)
+	fmt.Fprintf(&b, "http.drain-delay = %v\n", c.HTTP.DrainDelay)
+	fmt.Fprintf(&b, "http.shutdown-timeout = %v\n", c.HTTP.ShutdownTimeout)
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
 	fmt.Fprintf(&b, "metrics.enabled = %v\n", c.Metrics.Enabled)

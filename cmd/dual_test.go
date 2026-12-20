@@ -18,9 +18,11 @@ func TestDualStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.HTTP.Bind != "[::]" || cfg.Metrics.Bind != "[::]" || cfg.PProf.Bind != "[::]" || cfg.Metrics.Enabled || cfg.PProf.Enabled || cfg.Metrics.Port != 9000 || cfg.PProf.Port != 6060 {
+	const wildcard = "[::]"
+	if cfg.HTTP.Bind != wildcard || cfg.Metrics.Bind != wildcard || cfg.PProf.Bind != wildcard || cfg.Metrics.Enabled || cfg.PProf.Enabled || cfg.Metrics.Port != 9000 || cfg.PProf.Port != 6060 {
 		t.Fatal("incorrect listener defaults")
 	}
+	cfg.HTTP.DrainDelay = 0
 	cfg.HTTP.Port = 0
 	cfg.Metrics.Port = 0
 	cfg.PProf.Port = 0
