@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +19,21 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-const validation = "validation"
+const (
+	validation     = "validation"
+	bodyLimitMiB   = 8
+	readyTimeout   = 2 * time.Second
+	writeTimeout   = 20 * time.Second
+	batchPath      = "/v1/batch"
+	evalsPath      = "/v1/evals"
+	artifactsPath  = "/v1/artifacts"
+	healthPath     = "/healthz"
+	readyPath      = "/readyz"
+	metricsPath    = "/metrics"
+	requestsMetric = "trainsink_requests_total"
+	pointsMetric   = "trainsink_points_total"
+	durationMetric = "trainsink_request_duration_seconds"
+)
 
 type server struct {
 	db       store.Store
@@ -30,9 +46,9 @@ type server struct {
 // New returns a handler with its own token set and Prometheus registry.
 func New(db store.Store, tokens []string) http.Handler {
 	s := &server{db: db,
-		points:   prometheus.NewCounter(prometheus.CounterOpts{Name: "trainsink_points_total", Help: "New or changed points committed."}),
-		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "trainsink_requests_total", Help: "Ingestion requests by endpoint and outcome."}, []string{"endpoint", "code", "reason"}),
-		latency:  prometheus.NewHistogram(prometheus.HistogramOpts{Name: "trainsink_request_duration_seconds", Help: "Ingestion request latency including commit."}),
+		points:   prometheus.NewCounter(prometheus.CounterOpts{Name: pointsMetric, Help: "New or changed points committed."}),
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: requestsMetric, Help: "Ingestion requests by endpoint and outcome."}, []string{"endpoint", "code", "reason"}),
+		latency:  prometheus.NewHistogram(prometheus.HistogramOpts{Name: durationMetric, Help: "Ingestion request latency including commit."}),
 	}
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(s.points, s.requests, s.latency)
@@ -40,11 +56,12 @@ func New(db store.Store, tokens []string) http.Handler {
 		s.tokens = append(s.tokens, sha256.Sum256([]byte(token)))
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET /readyz", s.ready)
-	for _, endpoint := range []string{"batch", "evals", "artifacts"} {
-		mux.HandleFunc("POST /v1/"+endpoint, func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET "+metricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET "+readyPath, s.ready)
+	for _, route := range []string{batchPath, evalsPath, artifactsPath} {
+		endpoint := path.Base(route)
+		mux.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
 			timer := prometheus.NewTimer(s.latency)
 			defer timer.ObserveDuration()
 			code, reason, message := s.ingest(w, r)
@@ -60,7 +77,7 @@ func New(db store.Store, tokens []string) http.Handler {
 }
 
 func (s *server) ready(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 	defer cancel()
 	if err := s.db.Ready(ctx); err != nil {
 		if errors.Is(err, store.ErrSchema) {
@@ -89,9 +106,9 @@ func (s *server) ingest(w http.ResponseWriter, r *http.Request) (int, string, st
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		return http.StatusUnauthorized, "auth", "bearer token required"
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimitMiB<<20))
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		return http.StatusRequestEntityTooLarge, "too_large", "body exceeds 8 MiB"
+		return http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("body exceeds %d MiB", bodyLimitMiB)
 	}
 	items, decodeErr := decode(r.URL.Path, data)
 	if err != nil || decodeErr != nil || len(items) == 0 {
@@ -100,7 +117,7 @@ func (s *server) ingest(w http.ResponseWriter, r *http.Request) (int, string, st
 	if message := validateBatch(items); message != "" {
 		return http.StatusBadRequest, validation, message
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), writeTimeout)
 	defer cancel()
 	count, err := s.db.Write(ctx, items)
 	if errors.Is(err, store.ErrCatalogFull) {

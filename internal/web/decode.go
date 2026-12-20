@@ -64,7 +64,7 @@ func parse[T any](data []byte) ([]T, error) {
 
 func decode(path string, data []byte) ([]store.Iteration, error) {
 	var items []store.Iteration
-	if path == "/v1/artifacts" {
+	if path == artifactsPath {
 		rows, err := parse[struct {
 			Run  store.Run `json:"run"`
 			Step *int64    `json:"step"`
@@ -78,7 +78,7 @@ func decode(path string, data []byte) ([]store.Iteration, error) {
 		}
 		return items, nil
 	}
-	if path == "/v1/evals" {
+	if path == evalsPath {
 		rows, err := parse[struct {
 			Run  store.Run `json:"run"`
 			Step *int64    `json:"step"`

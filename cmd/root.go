@@ -19,6 +19,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	headerTimeout   = 5 * time.Second
+	readTimeout     = 10 * time.Second
+	responseTimeout = 35 * time.Second
+	idleTimeout     = time.Minute
+	shutdownTimeout = 35 * time.Second
+)
+
 // NewCommand returns the root command.
 func NewCommand(version string) *cobra.Command {
 	return &cobra.Command{Use: "trainsink", Version: version, Args: cobra.NoArgs, RunE: runRoot, SilenceUsage: true, SilenceErrors: true, DisableAutoGenTag: true}
@@ -51,7 +59,13 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: web.New(db, cfg.Tokens), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute}
+	srv := &http.Server{
+		Handler:           web.New(db, cfg.Tokens),
+		ReadHeaderTimeout: headerTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      responseTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 	slog.Info("listening", "address", listener.Addr())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
@@ -59,7 +73,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
 		if err := srv.Shutdown(stop); err != nil {
 			_ = srv.Close()
