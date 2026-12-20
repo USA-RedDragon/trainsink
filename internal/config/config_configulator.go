@@ -46,8 +46,30 @@ type databaseShadow struct {
 	SQLiteOptions   *sQLiteOptionsShadow   `json:"sqlite"   toml:"sqlite"   yaml:"sqlite"`
 }
 
+type filesystemOptionsShadow struct {
+	Directory *string `json:"directory" toml:"directory" yaml:"directory"`
+}
+
+type s3OptionsShadow struct {
+	Endpoint  *string `json:"endpoint"   toml:"endpoint"   yaml:"endpoint"`
+	Region    *string `json:"region"     toml:"region"     yaml:"region"`
+	Bucket    *string `json:"bucket"     toml:"bucket"     yaml:"bucket"`
+	PathStyle *bool   `json:"path-style" toml:"path-style" yaml:"path-style"`
+	AccessKey *string `json:"access-key" toml:"access-key" yaml:"access-key"`
+	SecretKey *string `json:"secret-key" toml:"secret-key" yaml:"secret-key"`
+	PartSize  *int64  `json:"part-size"  toml:"part-size"  yaml:"part-size"`
+}
+
+type uploadsShadow struct {
+	Driver            *string                  `json:"driver"     toml:"driver"     yaml:"driver"`
+	FilesystemOptions *filesystemOptionsShadow `json:"filesystem" toml:"filesystem" yaml:"filesystem"`
+	S3Options         *s3OptionsShadow         `json:"s3"         toml:"s3"         yaml:"s3"`
+	MaxBytes          *int64                   `json:"max-bytes"  toml:"max-bytes"  yaml:"max-bytes"`
+}
+
 type persistenceShadow struct {
 	Database *databaseShadow `json:"database" toml:"database" yaml:"database"`
+	Uploads  *uploadsShadow  `json:"uploads"  toml:"uploads"  yaml:"uploads"`
 }
 
 type configShadow struct {
@@ -80,6 +102,18 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("persistence.database.postgres.require-tls", configulator.LayerDefault, "default tag")
 	cfg.Persistence.Database.MySQLOptions.RequireTLS = true
 	set("persistence.database.mysql.require-tls", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.Driver = UploadsDriver("filesystem")
+	set("persistence.uploads.driver", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.FilesystemOptions.Directory = "uploads"
+	set("persistence.uploads.filesystem.directory", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.S3Options.Region = "us-east-1"
+	set("persistence.uploads.s3.region", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.S3Options.PathStyle = false
+	set("persistence.uploads.s3.path-style", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.S3Options.PartSize = int64(16777216)
+	set("persistence.uploads.s3.part-size", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.MaxBytes = int64(10737418240)
+	set("persistence.uploads.max-bytes", configulator.LayerDefault, "default tag")
 	return nil
 }
 
@@ -140,6 +174,52 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 					cfg.Persistence.Database.SQLiteOptions.Path = *s.Persistence.Database.SQLiteOptions.Path
 					set("persistence.database.sqlite.path", configulator.LayerFile, file)
 				}
+			}
+		}
+		if s.Persistence.Uploads != nil {
+			if s.Persistence.Uploads.Driver != nil {
+				cfg.Persistence.Uploads.Driver = UploadsDriver(*s.Persistence.Uploads.Driver)
+				set("persistence.uploads.driver", configulator.LayerFile, file)
+			}
+			if s.Persistence.Uploads.FilesystemOptions != nil {
+				if s.Persistence.Uploads.FilesystemOptions.Directory != nil {
+					cfg.Persistence.Uploads.FilesystemOptions.Directory = *s.Persistence.Uploads.FilesystemOptions.Directory
+					set("persistence.uploads.filesystem.directory", configulator.LayerFile, file)
+				}
+			}
+			if s.Persistence.Uploads.S3Options != nil {
+				if s.Persistence.Uploads.S3Options.Endpoint != nil {
+					cfg.Persistence.Uploads.S3Options.Endpoint = *s.Persistence.Uploads.S3Options.Endpoint
+					set("persistence.uploads.s3.endpoint", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.Region != nil {
+					cfg.Persistence.Uploads.S3Options.Region = *s.Persistence.Uploads.S3Options.Region
+					set("persistence.uploads.s3.region", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.Bucket != nil {
+					cfg.Persistence.Uploads.S3Options.Bucket = *s.Persistence.Uploads.S3Options.Bucket
+					set("persistence.uploads.s3.bucket", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.PathStyle != nil {
+					cfg.Persistence.Uploads.S3Options.PathStyle = *s.Persistence.Uploads.S3Options.PathStyle
+					set("persistence.uploads.s3.path-style", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.AccessKey != nil {
+					cfg.Persistence.Uploads.S3Options.AccessKey = *s.Persistence.Uploads.S3Options.AccessKey
+					set("persistence.uploads.s3.access-key", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.SecretKey != nil {
+					cfg.Persistence.Uploads.S3Options.SecretKey = *s.Persistence.Uploads.S3Options.SecretKey
+					set("persistence.uploads.s3.secret-key", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.PartSize != nil {
+					cfg.Persistence.Uploads.S3Options.PartSize = *s.Persistence.Uploads.S3Options.PartSize
+					set("persistence.uploads.s3.part-size", configulator.LayerFile, file)
+				}
+			}
+			if s.Persistence.Uploads.MaxBytes != nil {
+				cfg.Persistence.Uploads.MaxBytes = *s.Persistence.Uploads.MaxBytes
+				set("persistence.uploads.max-bytes", configulator.LayerFile, file)
 			}
 		}
 	}
@@ -214,6 +294,73 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Persistence.Database.SQLiteOptions.Path = v
 		set("persistence.database.sqlite.path", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "driver"); ok {
+		cfg.Persistence.Uploads.Driver = UploadsDriver(v)
+		set("persistence.uploads.driver", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "filesystem", "directory"); ok {
+		cfg.Persistence.Uploads.FilesystemOptions.Directory = v
+		set("persistence.uploads.filesystem.directory", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "endpoint"); ok {
+		cfg.Persistence.Uploads.S3Options.Endpoint = v
+		set("persistence.uploads.s3.endpoint", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "region"); ok {
+		cfg.Persistence.Uploads.S3Options.Region = v
+		set("persistence.uploads.s3.region", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "bucket"); ok {
+		cfg.Persistence.Uploads.S3Options.Bucket = v
+		set("persistence.uploads.s3.bucket", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "path-style"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.path-style",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.PathStyle = p
+		set("persistence.uploads.s3.path-style", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "access-key"); ok {
+		cfg.Persistence.Uploads.S3Options.AccessKey = v
+		set("persistence.uploads.s3.access-key", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "secret-key"); ok {
+		cfg.Persistence.Uploads.S3Options.SecretKey = v
+		set("persistence.uploads.s3.secret-key", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "part-size"); ok {
+		p, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.part-size",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.PartSize = p
+		set("persistence.uploads.s3.part-size", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "max-bytes"); ok {
+		p, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.max-bytes",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Persistence.Uploads.MaxBytes = p
+		set("persistence.uploads.max-bytes", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "tokens"); ok {
 		lst := impl.SplitList(v, ec.ArraySeparator)
 		cfg.Tokens = lst
@@ -241,9 +388,19 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"persistence" + o.Separator + "database" + o.Separator + "mysql" + o.Separator + "dsn",
 		"persistence" + o.Separator + "database" + o.Separator + "mysql" + o.Separator + "require-tls",
 		"persistence" + o.Separator + "database" + o.Separator + "sqlite" + o.Separator + "path",
+		"persistence" + o.Separator + "uploads" + o.Separator + "driver",
+		"persistence" + o.Separator + "uploads" + o.Separator + "filesystem" + o.Separator + "directory",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "endpoint",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "region",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "bucket",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "path-style",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "access-key",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "secret-key",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "part-size",
+		"persistence" + o.Separator + "uploads" + o.Separator + "max-bytes",
 		"tokens",
 	}
-	shorts := []string{"", "", "p", "", "", "", "", "", "", ""}
+	shorts := []string{"", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
 			return &configulator.FlagConflictError{
@@ -276,7 +433,17 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[6], "", "MySQL connection string")
 	fs.Bool(names[7], true, "Reject plaintext connections and fallback to plaintext")
 	fs.String(names[8], "", "SQLite database file path")
-	fs.StringSlice(names[9], nil, "Accepted bearer tokens (comma-separated in the environment)")
+	fs.String(names[9], "filesystem", "Upload storage driver (filesystem or s3)")
+	fs.String(names[10], "uploads", "Directory for uploaded files")
+	fs.String(names[11], "", "Optional S3 endpoint URL")
+	fs.String(names[12], "us-east-1", "S3 signing region")
+	fs.String(names[13], "", "S3 bucket for uploads")
+	fs.Bool(names[14], false, "Use path-style S3 addressing")
+	fs.String(names[15], "", "Optional static S3 access key ID")
+	fs.String(names[16], "", "Optional static S3 secret access key")
+	fs.Int64(names[17], 16777216, "S3 multipart upload part size in bytes (5 MiB to 5 GiB)")
+	fs.Int64(names[18], 10737418240, "Maximum bytes per upload")
+	fs.StringSlice(names[19], nil, "Accepted bearer tokens (comma-separated in the environment)")
 	return nil
 }
 
@@ -388,6 +555,126 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Persistence.Database.SQLiteOptions.Path = v
 		set("persistence.database.sqlite.path", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "driver"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.driver",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.Driver = UploadsDriver(v)
+		set("persistence.uploads.driver", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "filesystem" + o.Separator + "directory"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.filesystem.directory",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.FilesystemOptions.Directory = v
+		set("persistence.uploads.filesystem.directory", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "endpoint"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.endpoint",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.Endpoint = v
+		set("persistence.uploads.s3.endpoint", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "region"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.region",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.Region = v
+		set("persistence.uploads.s3.region", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "bucket"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.bucket",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.Bucket = v
+		set("persistence.uploads.s3.bucket", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "path-style"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.path-style",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.PathStyle = v
+		set("persistence.uploads.s3.path-style", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "access-key"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.access-key",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.AccessKey = v
+		set("persistence.uploads.s3.access-key", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "secret-key"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.secret-key",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.SecretKey = v
+		set("persistence.uploads.s3.secret-key", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "part-size"; fs.Changed(n) {
+		v, err := fs.GetInt64(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.part-size",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.PartSize = v
+		set("persistence.uploads.s3.part-size", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "max-bytes"; fs.Changed(n) {
+		v, err := fs.GetInt64(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.max-bytes",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.MaxBytes = v
+		set("persistence.uploads.max-bytes", configulator.LayerCLI, "--"+n)
 	}
 	if n := "tokens"; fs.Changed(n) {
 		v, err := fs.GetStringSlice(n)
@@ -611,6 +898,25 @@ func (s *persistenceShadow) decodeJSON(dec *jsontext.Decoder, path string) error
 					return err
 				}
 				s.Database = &sub
+			}
+		case "uploads":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".uploads", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub uploadsShadow
+				if err := sub.decodeJSON(dec, path+".uploads"); err != nil {
+					return err
+				}
+				s.Uploads = &sub
 			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
@@ -868,6 +1174,267 @@ func (s *sQLiteOptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) err
 	}
 }
 
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *uploadsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "driver":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Driver = &str
+			default:
+				return configJSONError(path+".driver", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "filesystem":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".filesystem", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub filesystemOptionsShadow
+				if err := sub.decodeJSON(dec, path+".filesystem"); err != nil {
+					return err
+				}
+				s.FilesystemOptions = &sub
+			}
+		case "s3":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".s3", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub s3OptionsShadow
+				if err := sub.decodeJSON(dec, path+".s3"); err != nil {
+					return err
+				}
+				s.S3Options = &sub
+			}
+		case "max-bytes":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				num, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".max-bytes", v, err)
+				}
+				s.MaxBytes = &num
+			default:
+				return configJSONError(path+".max-bytes", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *filesystemOptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "directory":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Directory = &str
+			default:
+				return configJSONError(path+".directory", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *s3OptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "endpoint":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Endpoint = &str
+			default:
+				return configJSONError(path+".endpoint", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "region":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Region = &str
+			default:
+				return configJSONError(path+".region", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "bucket":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Bucket = &str
+			default:
+				return configJSONError(path+".bucket", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "path-style":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.PathStyle = &b
+			default:
+				return configJSONError(path+".path-style", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "access-key":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.AccessKey = &str
+				default:
+					return configJSONError(path+".access-key", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".access-key",
+					Value: "(redacted)",
+				}
+			}
+		case "secret-key":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.SecretKey = &str
+				default:
+					return configJSONError(path+".secret-key", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".secret-key",
+					Value: "(redacted)",
+				}
+			}
+		case "part-size":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				num, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".part-size", v, err)
+				}
+				s.PartSize = &num
+			default:
+				return configJSONError(path+".part-size", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // configJSONError returns a ParseError for the JSON token v at path.
 func configJSONError(path string, v jsontext.Token, err error) error {
 	return &configulator.ParseError{
@@ -891,6 +1458,16 @@ func (c Config) PrintConfig() string {
 	b.WriteString("persistence.database.mysql.dsn = (redacted)\n")
 	fmt.Fprintf(&b, "persistence.database.mysql.require-tls = %v\n", c.Persistence.Database.MySQLOptions.RequireTLS)
 	fmt.Fprintf(&b, "persistence.database.sqlite.path = %v\n", c.Persistence.Database.SQLiteOptions.Path)
+	fmt.Fprintf(&b, "persistence.uploads.driver = %v\n", c.Persistence.Uploads.Driver)
+	fmt.Fprintf(&b, "persistence.uploads.filesystem.directory = %v\n", c.Persistence.Uploads.FilesystemOptions.Directory)
+	fmt.Fprintf(&b, "persistence.uploads.s3.endpoint = %v\n", c.Persistence.Uploads.S3Options.Endpoint)
+	fmt.Fprintf(&b, "persistence.uploads.s3.region = %v\n", c.Persistence.Uploads.S3Options.Region)
+	fmt.Fprintf(&b, "persistence.uploads.s3.bucket = %v\n", c.Persistence.Uploads.S3Options.Bucket)
+	fmt.Fprintf(&b, "persistence.uploads.s3.path-style = %v\n", c.Persistence.Uploads.S3Options.PathStyle)
+	b.WriteString("persistence.uploads.s3.access-key = (redacted)\n")
+	b.WriteString("persistence.uploads.s3.secret-key = (redacted)\n")
+	fmt.Fprintf(&b, "persistence.uploads.s3.part-size = %v\n", c.Persistence.Uploads.S3Options.PartSize)
+	fmt.Fprintf(&b, "persistence.uploads.max-bytes = %v\n", c.Persistence.Uploads.MaxBytes)
 	b.WriteString("tokens = (redacted)\n")
 	return b.String()
 }

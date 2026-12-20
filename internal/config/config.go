@@ -25,6 +25,7 @@ type HTTP struct {
 // Persistence selects the storage providers.
 type Persistence struct {
 	Database Database `name:"database"`
+	Uploads  Uploads  `name:"uploads"`
 }
 
 // DatabaseDriver names a supported database backend.
@@ -84,6 +85,9 @@ func (c Config) Validate() error {
 		}
 	default:
 		return errors.New("unknown database driver")
+	}
+	if err := c.Persistence.Uploads.validate(); err != nil {
+		return err
 	}
 	if len(c.Tokens) == 0 {
 		return errors.New("at least one bearer token required")
