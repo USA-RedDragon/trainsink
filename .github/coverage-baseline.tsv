@@ -4,5 +4,5 @@ internal/store/driver.go	3	3
 internal/store/pool.go	19	18
 internal/store/store.go	101	92
 internal/web/decode.go	56	53
-internal/web/server.go	60	59
+internal/web/server.go	61	60
 main.go	12	0
