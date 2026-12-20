@@ -1,0 +1,15 @@
+# Sample configuration
+# Logging level: debug, info, warn or error
+log-level: "info"
+http:
+  # Listen address without brackets
+  bind: "::"
+  # Listen port
+  port: 8080
+db:
+  # PostgreSQL connection string
+  # dsn: "(secret)"
+  # Reject plaintext connections, including fallback hosts
+  require-tls: true
+# Accepted bearer tokens (comma-separated in the environment)
+# tokens: "(secret)"
