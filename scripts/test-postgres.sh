@@ -17,7 +17,7 @@ pg_ctl -D "$work/pg" -o "-k '$work' -h ''" -l "$work/server.log" -w start
 createuser writer
 createdb -O writer experiments
 export PGUSER=writer
-psql -X -v ON_ERROR_STOP=1 -f migrations/001.sql
+unset TRAINSINK_TEST_POSTGRES_DSN TRAINSINK_TEST_MYSQL_DSN
 export TRAINSINK_TEST_SOCKET="$work"
 if [[ $# -eq 0 ]]; then
     set -- -race

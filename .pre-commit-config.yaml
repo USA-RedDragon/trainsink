@@ -12,3 +12,11 @@ repos:
     rev: v0.2.9
     hooks:
       - id: docgen-check
+  - repo: local
+    hooks:
+      - id: gorm-gen
+        name: Check generated database queries
+        language: system
+        entry: bash -ec 'go generate ./internal/store && git diff --exit-code -- internal/store/query && test -z "$(git ls-files --others --exclude-standard -- internal/store/query)"'
+        pass_filenames: false
+        always_run: true

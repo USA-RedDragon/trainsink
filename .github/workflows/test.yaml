@@ -26,7 +26,11 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - run: go generate ./...
+      - name: Check generated code
+        run: |
+          go generate ./...
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard -- internal/store/query)"
 
       - run: CGO_ENABLED=0 go test -run ^$ -benchmem -bench=. ./...
 
@@ -34,7 +38,34 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres, mysql]
+    services:
+      postgres:
+        image: ${{ matrix.database == 'postgres' && 'postgres:17.11-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994' || '' }}
+        env:
+          POSTGRES_DB: experiments
+          POSTGRES_USER: writer
+          POSTGRES_PASSWORD: writer
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U writer -d experiments"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      mysql:
+        image: ${{ matrix.database == 'mysql' && 'mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8' || '' }}
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: experiments
+          MARIADB_USER: writer
+          MARIADB_PASSWORD: writer
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 12
 
     steps:
       - name: Checkout repository
@@ -49,7 +80,11 @@ jobs:
 
       - name: Race tests
         run: |
-          scripts/test-postgres.sh
+          case "${{ matrix.database }}" in
+            postgres) export TRAINSINK_TEST_POSTGRES_DSN='postgres://writer:writer@127.0.0.1:5432/experiments?sslmode=disable' ;;
+            mysql) export TRAINSINK_TEST_MYSQL_DSN='writer:writer@tcp(127.0.0.1:3306)/experiments?parseTime=true' ;;
+          esac
+          go test -race -count=1 ./...
 
   backend-unit-tests:
     runs-on: ubuntu-24.04
@@ -125,8 +160,8 @@ jobs:
 
       - name: Unit tests
         run: |
-          env CGO_ENABLED=0 scripts/test-postgres.sh -v -coverprofile coverage.raw -coverpkg=./... -covermode atomic
-          grep -v -e '_configulator\.go:' coverage.raw > coverage.out
+          env CGO_ENABLED=0 go test -v -coverprofile coverage.raw -coverpkg=./... -covermode atomic ./...
+          grep -v -e '_configulator\.go:' -e '/internal/store/query/' coverage.raw > coverage.out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
