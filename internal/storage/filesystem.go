@@ -12,8 +12,9 @@ import (
 )
 
 type filesystem struct {
-	dir string
-	max int64
+	spare spares
+	dir   string
+	max   int64
 }
 
 func (s filesystem) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -66,7 +67,7 @@ func (s filesystem) Put(ctx context.Context, key string, body io.Reader, expecte
 		return Object{}, err
 	}
 	defer func() { _ = parent.Remove(tmp) }()
-	obj, err := transfer(ctx, body, s.max, bufferSize, expectedHex, func(part []byte) error {
+	obj, err := s.spare.transfer(ctx, body, s.max, bufferSize, expectedHex, func(part []byte) error {
 		_, err := file.Write(part)
 		return err
 	})

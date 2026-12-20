@@ -51,7 +51,7 @@ func New(ctx context.Context, c config.Uploads) (Storage, error) {
 		if err = os.MkdirAll(dir, 0750); err != nil {
 			return nil, err
 		}
-		return filesystem{dir: dir, max: c.MaxBytes}, nil
+		return filesystem{dir: dir, max: c.MaxBytes, spare: make(spares, 1)}, nil
 	case config.UploadsDriverS3:
 		return newS3(ctx, c)
 	default:
@@ -60,13 +60,40 @@ func New(ctx context.Context, c config.Uploads) (Storage, error) {
 }
 
 const bufferSize = 64 << 10
+const defaultPartSize = 16 << 20
+
+type spares chan []byte
+
+func (p spares) get(size int64) []byte {
+	if size == bufferSize || size == defaultPartSize {
+		select {
+		case buf := <-p:
+			if int64(cap(buf)) == size {
+				return buf[:size]
+			}
+		default:
+		}
+	}
+	return make([]byte, size)
+}
+
+func (p spares) put(buf []byte) {
+	if cap(buf) != bufferSize && cap(buf) != defaultPartSize {
+		return
+	}
+	select {
+	case p <- buf[:cap(buf)]:
+	default:
+	}
+}
 
 // transfer reuses one buffer. consume must finish with each part before returning.
-func transfer(ctx context.Context, body io.Reader, maxBytes, partSize int64, expected string, consume func([]byte) error) (Object, error) {
+func (p spares) transfer(ctx context.Context, body io.Reader, maxBytes, partSize int64, expected string, consume func([]byte) error) (Object, error) {
 	var buf []byte
+	defer func() { p.put(buf) }()
 	return transferParts(ctx, body, maxBytes, partSize, expected, func(size int64) []byte {
 		if buf == nil {
-			buf = make([]byte, size)
+			buf = p.get(size)
 		}
 		return buf
 	}, consume)
@@ -149,7 +176,7 @@ func compare(ctx context.Context, s Storage, key string, obj Object) (Object, er
 		return Object{}, err
 	}
 	defer r.Close()
-	old, err := transfer(ctx, r, max(1, obj.Bytes), bufferSize, "", func([]byte) error { return nil })
+	old, err := spares(nil).transfer(ctx, r, max(1, obj.Bytes), bufferSize, "", func([]byte) error { return nil })
 	if errors.Is(err, ErrTooLarge) {
 		return Object{}, ErrConflict
 	}

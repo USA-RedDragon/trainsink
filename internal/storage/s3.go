@@ -21,6 +21,7 @@ import (
 )
 
 type s3Storage struct {
+	spare         spares
 	client        *s3.Client
 	bucket        string
 	max, partSize int64
@@ -30,7 +31,7 @@ type s3Storage struct {
 func newS3(ctx context.Context, c config.Uploads) (Storage, error) {
 	opts := c.S3Options
 	if opts.PartSize == 0 {
-		opts.PartSize = 16 << 20
+		opts.PartSize = defaultPartSize
 	}
 	if opts.PartSize < 5<<20 || opts.PartSize > 5<<30 || opts.PartSize > math.MaxInt {
 		return nil, errors.New("invalid S3 part size")
@@ -59,7 +60,7 @@ func newS3(ctx context.Context, c config.Uploads) (Storage, error) {
 			o.BaseEndpoint = aws.String(opts.Endpoint)
 		}
 	})
-	return s3Storage{client: client, bucket: opts.Bucket, max: c.MaxBytes, partSize: opts.PartSize, concurrency: opts.Concurrency}, nil
+	return s3Storage{spare: make(spares, 1), client: client, bucket: opts.Bucket, max: c.MaxBytes, partSize: opts.PartSize, concurrency: opts.Concurrency}, nil
 }
 
 func (s s3Storage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -127,13 +128,15 @@ func (s s3Storage) uploadParts(ctx context.Context, key string, id *string, body
 	for range s.concurrency {
 		free <- nil
 	}
+	var borrowed [][]byte
 	acquire := func(size int64) []byte {
 		select {
 		case <-ctx.Done():
 			return nil
 		case buf := <-free:
 			if buf == nil {
-				return make([]byte, size)
+				buf = s.spare.get(size)
+				borrowed = append(borrowed, buf)
 			}
 			return buf[:size]
 		}
@@ -189,6 +192,9 @@ func (s s3Storage) uploadParts(ctx context.Context, key string, id *string, body
 		cancel(err)
 	}
 	workers.Wait()
+	for _, buf := range borrowed {
+		s.spare.put(buf)
+	}
 	return obj, parts, context.Cause(ctx)
 }
 
