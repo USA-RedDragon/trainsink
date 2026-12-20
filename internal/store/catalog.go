@@ -15,15 +15,29 @@ const batchSize = 500
 func lookup(ctx context.Context, q *query.Query, names []string) (map[string]int16, error) {
 	ids := make(map[string]int16, len(names))
 	for batch := range slices.Chunk(names, batchSize) {
-		rows, err := q.Metric.WithContext(ctx).Where(q.Metric.Name.In(batch...)).Find()
-		if err != nil {
+		if err := lookupBatch(ctx, q, batch, ids); err != nil {
 			return nil, err
-		}
-		for _, row := range rows {
-			ids[row.Name] = row.ID
 		}
 	}
 	return ids, nil
+}
+
+func lookupBatch(ctx context.Context, q *query.Query, names []string, ids map[string]int16) error {
+	m := q.Metric
+	rows, err := m.WithContext(ctx).Select(m.Name, m.ID).Where(m.Name.In(names...)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var name string
+	var id int16
+	for rows.Next() {
+		if err := rows.Scan(&name, &id); err != nil {
+			return err
+		}
+		ids[name] = id
+	}
+	return rows.Err()
 }
 
 func (d *database) register(ctx context.Context, q *query.Query, names []string) (map[string]int16, error) {
