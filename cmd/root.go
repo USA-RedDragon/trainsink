@@ -1,0 +1,70 @@
+// Package cmd wires the service to its command line.
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/USA-RedDragon/configulator/v2"
+	"github.com/USA-RedDragon/trainsink/internal/config"
+	"github.com/USA-RedDragon/trainsink/internal/store"
+	"github.com/USA-RedDragon/trainsink/internal/web"
+	"github.com/lmittmann/tint"
+	"github.com/spf13/cobra"
+)
+
+// NewCommand returns the root command.
+func NewCommand(version string) *cobra.Command {
+	return &cobra.Command{Use: "trainsink", Version: version, Args: cobra.NoArgs, RunE: runRoot, SilenceUsage: true, SilenceErrors: true, DisableAutoGenTag: true}
+}
+
+func runRoot(cmd *cobra.Command, _ []string) error {
+	ctx := cmd.Context()
+	c, err := configulator.FromContext[config.Config](ctx)
+	if err != nil {
+		return err
+	}
+	cfg, err := c.Load()
+	if err != nil {
+		return fmt.Errorf("load configuration: %w", err)
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(tint.NewTextHandler(os.Stdout, &tint.Options{Level: level, NoColor: true})))
+	slog.Info("trainsink", "version", cmd.Version, "config", cfg.PrintConfig())
+	db, err := store.Open(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	addr := net.JoinHostPort(cfg.HTTP.Bind, strconv.Itoa(int(cfg.HTTP.Port)))
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: web.New(db, cfg.Tokens), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute}
+	slog.Info("listening", "address", listener.Addr())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(stop); err != nil {
+			_ = srv.Close()
+			return err
+		}
+		return nil
+	}
+}

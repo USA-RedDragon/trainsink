@@ -1,0 +1,112 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"regexp"
+	"strings"
+
+	"github.com/USA-RedDragon/trainsink/internal/store"
+)
+
+var (
+	uriPattern = regexp.MustCompile(`^s3://[a-z0-9.-]+/[^?#\s]+$`)
+	shaPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+func validate(item store.Iteration) string {
+	if strings.TrimSpace(item.Run.Name) == "" || strings.TrimSpace(item.Run.Lane) == "" || item.Step == nil {
+		return "run.name, run.lane and integer step required"
+	}
+	if a := item.Artifact; a != nil {
+		if strings.TrimSpace(a.Kind) == "" || a.Bytes == nil || *a.Bytes < 0 {
+			return "artifact requires kind and nonnegative bytes"
+		}
+		if !uriPattern.MatchString(a.URI) || !shaPattern.MatchString(a.SHA256) {
+			return "expected an unsigned s3:// URI and lowercase SHA-256 digest"
+		}
+		return ""
+	}
+	if len(item.Metrics) == 0 && len(item.Evals) == 0 {
+		return "metrics or evals required"
+	}
+	for _, e := range item.Evals {
+		if strings.TrimSpace(e.Opponent) == "" || strings.TrimSpace(e.Mode) == "" || e.Score == nil || (e.Games != nil && *e.Games < 0) {
+			return "eval requires opponent, mode, finite score and nonnegative games if supplied"
+		}
+	}
+	for name, value := range item.Metrics {
+		if strings.TrimSpace(name) == "" || value == nil {
+			return "metrics require nonempty names and finite numbers"
+		}
+	}
+	return ""
+}
+
+func parse[T any](data []byte) ([]T, error) {
+	strict := json.RejectUnknownMembers(true)
+	if bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte("{")) {
+		var row T
+		if err := json.Unmarshal(data, &row, strict); err != nil {
+			return nil, err
+		}
+		return []T{row}, nil
+	}
+	var rows []T
+	err := json.Unmarshal(data, &rows, strict)
+	return rows, err
+}
+
+func decode(path string, data []byte) ([]store.Iteration, error) {
+	var items []store.Iteration
+	if path == "/v1/artifacts" {
+		rows, err := parse[struct {
+			Run  store.Run `json:"run"`
+			Step *int64    `json:"step"`
+			store.Artifact
+		}](data)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			items = append(items, store.Iteration{Run: row.Run, Step: row.Step, Artifact: &row.Artifact})
+		}
+		return items, nil
+	}
+	if path == "/v1/evals" {
+		rows, err := parse[struct {
+			Run  store.Run `json:"run"`
+			Step *int64    `json:"step"`
+			store.Eval
+		}](data)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			items = append(items, store.Iteration{Run: row.Run, Step: row.Step, Evals: []store.Eval{row.Eval}})
+		}
+		return items, nil
+	}
+	return parse[store.Iteration](data)
+}
+func validateBatch(items []store.Iteration) string {
+	type key struct {
+		run    string
+		step   int64
+		metric string
+	}
+	points := make(map[key]float64)
+	for _, item := range items {
+		if message := validate(item); message != "" {
+			return message
+		}
+		for name, value := range item.Metrics {
+			k := key{item.Run.Name, *item.Step, name}
+			if previous, ok := points[k]; ok && previous != *value {
+				return "conflicting values for the same run, step and metric"
+			}
+			points[k] = *value
+		}
+	}
+	return ""
+}
