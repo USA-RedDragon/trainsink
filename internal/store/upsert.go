@@ -115,13 +115,14 @@ func writePoints(ctx context.Context, q *query.Query, id int32, step int64, cata
 	if len(wanted) == 0 {
 		return 0, nil
 	}
+	rows := make([]model.Point, len(wanted))
 	changes := make([]*model.Point, 0, len(wanted))
 	for key, value := range wanted {
-		changes = append(changes, &model.Point{RunID: id, MetricID: key, Step: step, Value: value})
+		row := &rows[len(changes)]
+		*row = model.Point{RunID: id, MetricID: key, Step: step, Value: value}
+		changes = append(changes, row)
 	}
 	upsert := conflict([]field.Expr{p.MetricID, p.RunID, p.Step}, p.Value)
-	// The SQLite driver scans the argument list for every bind. Keep
-	// four-column inserts below the 2,000-parameter quadratic hot spot.
 	limit := batchSize
 	if len(changes) > 250 && q.UnderlyingDB().Name() == "sqlite" {
 		limit = 250
