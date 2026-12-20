@@ -9,7 +9,7 @@ trainsink collects training metrics, evaluation results and artifact metadata ov
 Set your PostgreSQL connection string and generate a bearer token:
 
 ```sh
-export TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN='postgres://writer:***@db.example.com/experiments?sslmode=require'
+export TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN='postgres://writer:password@db.example.com/experiments?sslmode=require'
 export TRAINSINK_TOKENS="$(openssl rand -hex 32)"
 ```
 
@@ -27,7 +27,7 @@ Send a training step from the same shell:
 <!-- docgen:code file=internal/web/testdata/quickstart.sh -->
 ```sh
 curl -i http://localhost:8080/v1/batch \
-  -H "Authorization: Bearer ${TRAI...ENS}" \
+  -H "Authorization: Bearer ${TRAINSINK_TOKENS}" \
   -H 'Content-Type: application/json' \
   --data-binary @- <<'JSON'
 {"run":{"name":"quickstart","lane":"demo"},"step":1,"metrics":{"loss":0.25}}
