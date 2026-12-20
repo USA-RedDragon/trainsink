@@ -14,16 +14,16 @@ import (
 
 func TestTLS(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"disable", "prefer", "allow", "require", "verify-full", "invalid"} {
+	for _, tlsPolicy := range []string{"disable", "prefer", "allow", "require", "verify-full", "invalid"} {
 		var cfg config.Config
 		cfg.Persistence.Database.Driver = config.DatabaseDriverPostgres
-		cfg.Persistence.Database.PostgresOptions = config.PostgresOptions{DSN: "postgres://example.com/db?sslmode=" + mode, RequireTLS: true}
+		cfg.Persistence.Database.PostgresOptions = config.PostgresOptions{DSN: "postgres://example.com/db?sslmode=" + tlsPolicy, RequireTLS: true}
 		db, err := store.New(&cfg)
 		if err == nil {
 			db.Close()
 		}
-		if (err == nil) != (mode == "require" || mode == "verify-full") {
-			t.Errorf("unexpected TLS policy for %s", mode)
+		if (err == nil) != (tlsPolicy == "require" || tlsPolicy == "verify-full") {
+			t.Errorf("unexpected TLS policy for %s", tlsPolicy)
 		}
 		if err != nil && strings.Contains(err.Error(), "example.com") {
 			t.Error("DSN leaked")

@@ -49,8 +49,10 @@ Every POST and every object transfer requires a bearer token. Send one JSON obje
 | Method | Path | Input or purpose | Status |
 | --- | --- | --- | --- |
 | POST | <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docgen:const --> | Run, step, metrics and optional evaluations | 200, 400, 401, 409, 413, 503 |
-| POST | <!-- docgen:const pkg=internal/web name=evalsPath -->`/v1/evals`<!-- /docgen:const --> | Run, step, opponent, mode and score | 200, 400, 401, 409, 413, 503 |
+| POST | <!-- docgen:const pkg=internal/web name=evalsPath -->`/v1/evals`<!-- /docgen:const --> | Run, step, evaluation name and finite value | 200, 400, 401, 409, 413, 503 |
 | POST | <!-- docgen:const pkg=internal/web name=artifactsPath -->`/v1/artifacts`<!-- /docgen:const --> | Run, step, kind, URI, SHA-256 and bytes | 200, 400, 401, 409, 413, 503 |
+| PUT | `/v1/artifacts/{run}/{kind}/{step}/{name}` | Stream an immutable object | 200, 400, 401, 409, 413, 503 |
+| GET | `/v1/artifacts/{run}/{kind}/{step}/{name}` | Stream a managed object | 200, 400, 401, 404, 503 |
 | GET | <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> | Process health | 200 |
 | GET | <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> | Database readiness | 200, 503 |
 | GET | <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> | Prometheus metrics | 200, 500 |
