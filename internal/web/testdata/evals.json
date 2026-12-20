@@ -1,0 +1,10 @@
+{
+  "run": {
+    "name": "trial-1",
+    "lane": "policy"
+  },
+  "step": 2048,
+  "opponent": "baseline",
+  "mode": "solo",
+  "score": 0.6
+}

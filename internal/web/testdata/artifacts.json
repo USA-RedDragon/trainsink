@@ -1,0 +1,14 @@
+{
+  "run": {
+    "name": "trial-1",
+    "lane": "policy"
+  },
+  "step": 2048,
+  "kind": "checkpoint",
+  "uri": "s3://bucket.example.com/trial-1/2048.bin",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "bytes": 1024,
+  "meta": {
+    "format": "bin"
+  }
+}

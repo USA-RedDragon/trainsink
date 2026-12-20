@@ -18,11 +18,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const batchEndpoint = "/v1/batch"
 const token = "second"
 const auth = "Bearer " + token
 
 func post(h http.Handler, header, body string) *httptest.ResponseRecorder {
-	return request(h, "/v1/batch", header, body)
+	return request(h, batchEndpoint, header, body)
 }
 
 func request(h http.Handler, path, header, body string) *httptest.ResponseRecorder {
@@ -124,6 +125,7 @@ func TestPostgres(t *testing.T) {
 	testEvals(t, h, db)
 	testArtifacts(t, h, db)
 	testOperations(t, h, db)
+	testExamples(t, h, db)
 	testRollback(t, h, db)
 }
 
@@ -254,7 +256,7 @@ func testOperations(t *testing.T, h http.Handler, db *pgxpool.Pool) {
 	}
 	send(t, h, strings.Replace(iteration, "1.25", "3.5", 1))
 	check(t, db, `SELECT count(*) FROM runs WHERE name='trial' AND last_point_at='2000-01-01'`, 1)
-	for _, path := range []string{"/v1/artifacts", "/v1/evals", "/v1/batch"} {
+	for _, path := range []string{"/v1/artifacts", "/v1/evals", batchEndpoint} {
 		if got := request(h, path, "", iteration); got.Code != http.StatusUnauthorized {
 			t.Error(got)
 		}

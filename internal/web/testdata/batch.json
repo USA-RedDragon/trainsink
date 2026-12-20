@@ -1,0 +1,31 @@
+{
+  "run": {
+    "name": "trial-1",
+    "lane": "policy",
+    "host": "example.com",
+    "params": {
+      "seed": 42
+    },
+    "tags": [
+      "baseline"
+    ]
+  },
+  "step": 2048,
+  "metrics": {
+    "loss": 0.32,
+    "samples_per_second": 5000
+  },
+  "evals": [
+    {
+      "opponent": "baseline",
+      "mode": "solo",
+      "score": 0.6,
+      "lo": 0.4,
+      "hi": 0.8,
+      "games": 10,
+      "details": {
+        "wins": 6
+      }
+    }
+  ]
+}
