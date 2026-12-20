@@ -142,7 +142,9 @@ MySQL uses byte-exact indexed keys. Limits in bytes are 2,048 for run and metric
 | Store transaction | <!-- docgen:const pkg=internal/web name=writeTimeout -->`20s`<!-- /docgen:const --> |
 | Graceful shutdown | <!-- docgen:const pkg=cmd name=shutdownTimeout -->`35s`<!-- /docgen:const --> |
 
-GET <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> checks the process. GET <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> checks migration 004, including `runs.last_point_at` and the named evaluation fields. GET <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> exposes:
+GET <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> checks the process. GET <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> checks migration 004, including `runs.last_point_at` and the named evaluation fields. The optional metrics listener serves only GET <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const -->. The profiling listener serves Go profiles at `/debug/pprof/` on a separate port. Both listeners are disabled by default. Configure trusted proxy addresses or networks separately; only their `X-Forwarded-For` hops contribute to the logged client address. Keep both listeners off public networks.
+
+Prometheus metrics:
 
 - <!-- docgen:const pkg=internal/web name=requestsMetric -->`trainsink_requests_total`<!-- /docgen:const -->: Ingestion requests by endpoint, status code and reason.
 - <!-- docgen:const pkg=internal/web name=pointsMetric -->`trainsink_points_total`<!-- /docgen:const -->: Committed point inserts and corrections.

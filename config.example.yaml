@@ -6,6 +6,24 @@ http:
   bind: "::"
   # Listen port
   port: 8080
+metrics:
+  # Serve Prometheus metrics on a separate listener
+  enabled: false
+  # Metrics listen address
+  bind: "[::]"
+  # Metrics listen port
+  port: 9000
+  # Proxy IPs or CIDRs trusted for metrics client addresses
+  # trusted-proxies: []
+pprof:
+  # Serve Go profiles on a separate listener
+  enabled: false
+  # Profiling listen address
+  bind: "[::]"
+  # Profiling listen port
+  port: 6060
+  # Proxy IPs or CIDRs trusted for profiling client addresses
+  # trusted-proxies: []
 persistence:
   database:
     # Database driver (postgres, mysql or sqlite)

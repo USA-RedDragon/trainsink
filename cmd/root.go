@@ -2,13 +2,9 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
@@ -58,32 +54,9 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("open artifact storage: %w", err)
 	}
-	addr := net.JoinHostPort(cfg.HTTP.Bind, strconv.Itoa(int(cfg.HTTP.Port)))
-	var lc net.ListenConfig
-	listener, err := lc.Listen(ctx, "tcp", addr)
+	_, done, err := start(ctx, cfg, web.NewWithStorage(db, cfg.Tokens, objects))
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Handler:           web.NewWithStorage(db, cfg.Tokens, objects),
-		ReadHeaderTimeout: headerTimeout,
-		ReadTimeout:       readTimeout,
-		WriteTimeout:      responseTimeout,
-		IdleTimeout:       idleTimeout,
-	}
-	slog.Info("listening", "address", listener.Addr())
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(listener) }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		defer cancel()
-		if err := srv.Shutdown(stop); err != nil {
-			_ = srv.Close()
-			return err
-		}
-		return nil
-	}
+	return <-done
 }

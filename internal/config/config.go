@@ -12,6 +12,8 @@ import (
 type Config struct {
 	LogLevel    string      `name:"log-level" default:"info" description:"Logging level: debug, info, warn or error"`
 	HTTP        HTTP        `name:"http"`
+	Metrics     Metrics     `name:"metrics"`
+	PProf       PProf       `name:"pprof"`
 	Persistence Persistence `name:"persistence"`
 	Tokens      []string    `name:"tokens" required:"true" secret:"true" description:"Accepted bearer tokens (comma-separated in the environment)"`
 }
@@ -68,6 +70,12 @@ func (c Config) Validate() error {
 	case "debug", "info", "warn", "error":
 	default:
 		return errors.New("invalid log level")
+	}
+	if err := validateListener("metrics", c.Metrics.Bind, c.Metrics.Port, c.Metrics.TrustedProxies); err != nil {
+		return err
+	}
+	if err := validateListener("pprof", c.PProf.Bind, c.PProf.Port, c.PProf.TrustedProxies); err != nil {
+		return err
 	}
 	db := c.Persistence.Database
 	switch db.Driver {

@@ -25,6 +25,20 @@ type hTTPShadow struct {
 	Port *uint16 `json:"port" toml:"port" yaml:"port"`
 }
 
+type metricsShadow struct {
+	Enabled        *bool     `json:"enabled"         toml:"enabled"         yaml:"enabled"`
+	Bind           *string   `json:"bind"            toml:"bind"            yaml:"bind"`
+	Port           *uint16   `json:"port"            toml:"port"            yaml:"port"`
+	TrustedProxies *[]string `json:"trusted-proxies" toml:"trusted-proxies" yaml:"trusted-proxies"`
+}
+
+type pProfShadow struct {
+	Enabled        *bool     `json:"enabled"         toml:"enabled"         yaml:"enabled"`
+	Bind           *string   `json:"bind"            toml:"bind"            yaml:"bind"`
+	Port           *uint16   `json:"port"            toml:"port"            yaml:"port"`
+	TrustedProxies *[]string `json:"trusted-proxies" toml:"trusted-proxies" yaml:"trusted-proxies"`
+}
+
 type postgresOptionsShadow struct {
 	DSN        *string `json:"dsn"         toml:"dsn"         yaml:"dsn"`
 	RequireTLS *bool   `json:"require-tls" toml:"require-tls" yaml:"require-tls"`
@@ -75,6 +89,8 @@ type persistenceShadow struct {
 type configShadow struct {
 	LogLevel    *string            `json:"log-level"   toml:"log-level"   yaml:"log-level"`
 	HTTP        *hTTPShadow        `json:"http"        toml:"http"        yaml:"http"`
+	Metrics     *metricsShadow     `json:"metrics"     toml:"metrics"     yaml:"metrics"`
+	PProf       *pProfShadow       `json:"pprof"       toml:"pprof"       yaml:"pprof"`
 	Persistence *persistenceShadow `json:"persistence" toml:"persistence" yaml:"persistence"`
 	Tokens      *[]string          `json:"tokens"      toml:"tokens"      yaml:"tokens"`
 }
@@ -96,6 +112,18 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("http.bind", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Port = uint16(8080)
 	set("http.port", configulator.LayerDefault, "default tag")
+	cfg.Metrics.Enabled = false
+	set("metrics.enabled", configulator.LayerDefault, "default tag")
+	cfg.Metrics.Bind = "[::]"
+	set("metrics.bind", configulator.LayerDefault, "default tag")
+	cfg.Metrics.Port = uint16(9000)
+	set("metrics.port", configulator.LayerDefault, "default tag")
+	cfg.PProf.Enabled = false
+	set("pprof.enabled", configulator.LayerDefault, "default tag")
+	cfg.PProf.Bind = "[::]"
+	set("pprof.bind", configulator.LayerDefault, "default tag")
+	cfg.PProf.Port = uint16(6060)
+	set("pprof.port", configulator.LayerDefault, "default tag")
 	cfg.Persistence.Database.Driver = DatabaseDriver("postgres")
 	set("persistence.database.driver", configulator.LayerDefault, "default tag")
 	cfg.Persistence.Database.PostgresOptions.RequireTLS = true
@@ -141,6 +169,42 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.HTTP.Port != nil {
 			cfg.HTTP.Port = *s.HTTP.Port
 			set("http.port", configulator.LayerFile, file)
+		}
+	}
+	if s.Metrics != nil {
+		if s.Metrics.Enabled != nil {
+			cfg.Metrics.Enabled = *s.Metrics.Enabled
+			set("metrics.enabled", configulator.LayerFile, file)
+		}
+		if s.Metrics.Bind != nil {
+			cfg.Metrics.Bind = *s.Metrics.Bind
+			set("metrics.bind", configulator.LayerFile, file)
+		}
+		if s.Metrics.Port != nil {
+			cfg.Metrics.Port = *s.Metrics.Port
+			set("metrics.port", configulator.LayerFile, file)
+		}
+		if s.Metrics.TrustedProxies != nil {
+			cfg.Metrics.TrustedProxies = *s.Metrics.TrustedProxies
+			set("metrics.trusted-proxies", configulator.LayerFile, file)
+		}
+	}
+	if s.PProf != nil {
+		if s.PProf.Enabled != nil {
+			cfg.PProf.Enabled = *s.PProf.Enabled
+			set("pprof.enabled", configulator.LayerFile, file)
+		}
+		if s.PProf.Bind != nil {
+			cfg.PProf.Bind = *s.PProf.Bind
+			set("pprof.bind", configulator.LayerFile, file)
+		}
+		if s.PProf.Port != nil {
+			cfg.PProf.Port = *s.PProf.Port
+			set("pprof.port", configulator.LayerFile, file)
+		}
+		if s.PProf.TrustedProxies != nil {
+			cfg.PProf.TrustedProxies = *s.PProf.TrustedProxies
+			set("pprof.trusted-proxies", configulator.LayerFile, file)
 		}
 	}
 	if s.Persistence != nil {
@@ -251,6 +315,76 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		}
 		cfg.HTTP.Port = uint16(p)
 		set("http.port", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "metrics", "enabled"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "metrics.enabled",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Metrics.Enabled = p
+		set("metrics.enabled", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "metrics", "bind"); ok {
+		cfg.Metrics.Bind = v
+		set("metrics.bind", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "metrics", "port"); ok {
+		p, err := strconv.ParseUint(v, 10, 16)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "metrics.port",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Metrics.Port = uint16(p)
+		set("metrics.port", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "metrics", "trusted-proxies"); ok {
+		lst := impl.SplitList(v, ec.ArraySeparator)
+		cfg.Metrics.TrustedProxies = lst
+		set("metrics.trusted-proxies", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "pprof", "enabled"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "pprof.enabled",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.PProf.Enabled = p
+		set("pprof.enabled", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "pprof", "bind"); ok {
+		cfg.PProf.Bind = v
+		set("pprof.bind", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "pprof", "port"); ok {
+		p, err := strconv.ParseUint(v, 10, 16)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "pprof.port",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.PProf.Port = uint16(p)
+		set("pprof.port", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "pprof", "trusted-proxies"); ok {
+		lst := impl.SplitList(v, ec.ArraySeparator)
+		cfg.PProf.TrustedProxies = lst
+		set("pprof.trusted-proxies", configulator.LayerEnv, n)
 	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "driver"); ok {
 		cfg.Persistence.Database.Driver = DatabaseDriver(v)
@@ -382,6 +516,14 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"log-level",
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
+		"metrics" + o.Separator + "enabled",
+		"metrics" + o.Separator + "bind",
+		"metrics" + o.Separator + "port",
+		"metrics" + o.Separator + "trusted-proxies",
+		"pprof" + o.Separator + "enabled",
+		"pprof" + o.Separator + "bind",
+		"pprof" + o.Separator + "port",
+		"pprof" + o.Separator + "trusted-proxies",
 		"persistence" + o.Separator + "database" + o.Separator + "driver",
 		"persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "dsn",
 		"persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "require-tls",
@@ -400,7 +542,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"persistence" + o.Separator + "uploads" + o.Separator + "max-bytes",
 		"tokens",
 	}
-	shorts := []string{"", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
+	shorts := []string{"", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
 			return &configulator.FlagConflictError{
@@ -427,23 +569,31 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level: debug, info, warn or error")
 	fs.String(names[1], "::", "Listen address without brackets")
 	fs.Uint16P(names[2], "p", 8080, "Listen port")
-	fs.String(names[3], "postgres", "Database driver (postgres, mysql or sqlite)")
-	fs.String(names[4], "", "PostgreSQL connection string")
-	fs.Bool(names[5], true, "Reject plaintext connections, including fallback hosts")
-	fs.String(names[6], "", "MySQL connection string")
-	fs.Bool(names[7], true, "Reject plaintext connections and fallback to plaintext")
-	fs.String(names[8], "", "SQLite database file path")
-	fs.String(names[9], "filesystem", "Upload storage driver (filesystem or s3)")
-	fs.String(names[10], "uploads", "Directory for uploaded files")
-	fs.String(names[11], "", "Optional S3 endpoint URL")
-	fs.String(names[12], "us-east-1", "S3 signing region")
-	fs.String(names[13], "", "S3 bucket for uploads")
-	fs.Bool(names[14], false, "Use path-style S3 addressing")
-	fs.String(names[15], "", "Optional static S3 access key ID")
-	fs.String(names[16], "", "Optional static S3 secret access key")
-	fs.Int64(names[17], 16777216, "S3 multipart upload part size in bytes (5 MiB to 5 GiB)")
-	fs.Int64(names[18], 10737418240, "Maximum bytes per upload")
-	fs.StringSlice(names[19], nil, "Accepted bearer tokens (comma-separated in the environment)")
+	fs.Bool(names[3], false, "Serve Prometheus metrics on a separate listener")
+	fs.String(names[4], "[::]", "Metrics listen address")
+	fs.Uint16(names[5], 9000, "Metrics listen port")
+	fs.StringSlice(names[6], nil, "Proxy IPs or CIDRs trusted for metrics client addresses")
+	fs.Bool(names[7], false, "Serve Go profiles on a separate listener")
+	fs.String(names[8], "[::]", "Profiling listen address")
+	fs.Uint16(names[9], 6060, "Profiling listen port")
+	fs.StringSlice(names[10], nil, "Proxy IPs or CIDRs trusted for profiling client addresses")
+	fs.String(names[11], "postgres", "Database driver (postgres, mysql or sqlite)")
+	fs.String(names[12], "", "PostgreSQL connection string")
+	fs.Bool(names[13], true, "Reject plaintext connections, including fallback hosts")
+	fs.String(names[14], "", "MySQL connection string")
+	fs.Bool(names[15], true, "Reject plaintext connections and fallback to plaintext")
+	fs.String(names[16], "", "SQLite database file path")
+	fs.String(names[17], "filesystem", "Upload storage driver (filesystem or s3)")
+	fs.String(names[18], "uploads", "Directory for uploaded files")
+	fs.String(names[19], "", "Optional S3 endpoint URL")
+	fs.String(names[20], "us-east-1", "S3 signing region")
+	fs.String(names[21], "", "S3 bucket for uploads")
+	fs.Bool(names[22], false, "Use path-style S3 addressing")
+	fs.String(names[23], "", "Optional static S3 access key ID")
+	fs.String(names[24], "", "Optional static S3 secret access key")
+	fs.Int64(names[25], 16777216, "S3 multipart upload part size in bytes (5 MiB to 5 GiB)")
+	fs.Int64(names[26], 10737418240, "Maximum bytes per upload")
+	fs.StringSlice(names[27], nil, "Accepted bearer tokens (comma-separated in the environment)")
 	return nil
 }
 
@@ -483,6 +633,102 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.HTTP.Port = v
 		set("http.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "metrics" + o.Separator + "enabled"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "metrics.enabled",
+				Source: "--" + n,
+			}
+		}
+		cfg.Metrics.Enabled = v
+		set("metrics.enabled", configulator.LayerCLI, "--"+n)
+	}
+	if n := "metrics" + o.Separator + "bind"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "metrics.bind",
+				Source: "--" + n,
+			}
+		}
+		cfg.Metrics.Bind = v
+		set("metrics.bind", configulator.LayerCLI, "--"+n)
+	}
+	if n := "metrics" + o.Separator + "port"; fs.Changed(n) {
+		v, err := fs.GetUint16(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "metrics.port",
+				Source: "--" + n,
+			}
+		}
+		cfg.Metrics.Port = v
+		set("metrics.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "metrics" + o.Separator + "trusted-proxies"; fs.Changed(n) {
+		v, err := fs.GetStringSlice(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "metrics.trusted-proxies",
+				Source: "--" + n,
+			}
+		}
+		cfg.Metrics.TrustedProxies = v
+		set("metrics.trusted-proxies", configulator.LayerCLI, "--"+n)
+	}
+	if n := "pprof" + o.Separator + "enabled"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "pprof.enabled",
+				Source: "--" + n,
+			}
+		}
+		cfg.PProf.Enabled = v
+		set("pprof.enabled", configulator.LayerCLI, "--"+n)
+	}
+	if n := "pprof" + o.Separator + "bind"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "pprof.bind",
+				Source: "--" + n,
+			}
+		}
+		cfg.PProf.Bind = v
+		set("pprof.bind", configulator.LayerCLI, "--"+n)
+	}
+	if n := "pprof" + o.Separator + "port"; fs.Changed(n) {
+		v, err := fs.GetUint16(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "pprof.port",
+				Source: "--" + n,
+			}
+		}
+		cfg.PProf.Port = v
+		set("pprof.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "pprof" + o.Separator + "trusted-proxies"; fs.Changed(n) {
+		v, err := fs.GetStringSlice(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "pprof.trusted-proxies",
+				Source: "--" + n,
+			}
+		}
+		cfg.PProf.TrustedProxies = v
+		set("pprof.trusted-proxies", configulator.LayerCLI, "--"+n)
 	}
 	if n := "persistence" + o.Separator + "database" + o.Separator + "driver"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -741,6 +987,44 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 				}
 				s.HTTP = &sub
 			}
+		case "metrics":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("metrics", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub metricsShadow
+				if err := sub.decodeJSON(dec, "metrics"); err != nil {
+					return err
+				}
+				s.Metrics = &sub
+			}
+		case "pprof":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("pprof", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub pProfShadow
+				if err := sub.decodeJSON(dec, "pprof"); err != nil {
+					return err
+				}
+				s.PProf = &sub
+			}
 		case "persistence":
 			if dec.PeekKind() == jsontext.KindNull {
 				if _, err := dec.ReadToken(); err != nil {
@@ -856,6 +1140,204 @@ func (s *hTTPShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 				s.Port = &num
 			default:
 				return configJSONError(path+".port", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *metricsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "enabled":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.Enabled = &b
+			default:
+				return configJSONError(path+".enabled", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "bind":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Bind = &str
+			default:
+				return configJSONError(path+".bind", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "port":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Uint()
+				if err != nil {
+					return configJSONError(path+".port", v, err)
+				}
+				if raw > math.MaxUint16 {
+					return configJSONError(path+".port", v, fmt.Errorf("%d overflows uint16", raw))
+				}
+				num := uint16(raw)
+				s.Port = &num
+			default:
+				return configJSONError(path+".port", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "trusted-proxies":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginArray {
+					return configJSONError(path+".trusted-proxies", open, fmt.Errorf("expected an array, got %v", open.Kind()))
+				}
+				out := []string{}
+				for dec.PeekKind() != jsontext.KindEndArray {
+					v, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					if v.Kind() != jsontext.KindString {
+						return configJSONError(path+".trusted-proxies"+"["+strconv.Itoa(len(out))+"]", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+					}
+					el := v.String()
+					out = append(out, el)
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+				s.TrustedProxies = &out
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *pProfShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "enabled":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.Enabled = &b
+			default:
+				return configJSONError(path+".enabled", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "bind":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Bind = &str
+			default:
+				return configJSONError(path+".bind", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "port":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Uint()
+				if err != nil {
+					return configJSONError(path+".port", v, err)
+				}
+				if raw > math.MaxUint16 {
+					return configJSONError(path+".port", v, fmt.Errorf("%d overflows uint16", raw))
+				}
+				num := uint16(raw)
+				s.Port = &num
+			default:
+				return configJSONError(path+".port", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "trusted-proxies":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginArray {
+					return configJSONError(path+".trusted-proxies", open, fmt.Errorf("expected an array, got %v", open.Kind()))
+				}
+				out := []string{}
+				for dec.PeekKind() != jsontext.KindEndArray {
+					v, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					if v.Kind() != jsontext.KindString {
+						return configJSONError(path+".trusted-proxies"+"["+strconv.Itoa(len(out))+"]", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+					}
+					el := v.String()
+					out = append(out, el)
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+				s.TrustedProxies = &out
 			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
@@ -1452,6 +1934,14 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "log-level = %v\n", c.LogLevel)
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
+	fmt.Fprintf(&b, "metrics.enabled = %v\n", c.Metrics.Enabled)
+	fmt.Fprintf(&b, "metrics.bind = %v\n", c.Metrics.Bind)
+	fmt.Fprintf(&b, "metrics.port = %v\n", c.Metrics.Port)
+	fmt.Fprintf(&b, "metrics.trusted-proxies = %v\n", c.Metrics.TrustedProxies)
+	fmt.Fprintf(&b, "pprof.enabled = %v\n", c.PProf.Enabled)
+	fmt.Fprintf(&b, "pprof.bind = %v\n", c.PProf.Bind)
+	fmt.Fprintf(&b, "pprof.port = %v\n", c.PProf.Port)
+	fmt.Fprintf(&b, "pprof.trusted-proxies = %v\n", c.PProf.TrustedProxies)
 	fmt.Fprintf(&b, "persistence.database.driver = %v\n", c.Persistence.Database.Driver)
 	b.WriteString("persistence.database.postgres.dsn = (redacted)\n")
 	fmt.Fprintf(&b, "persistence.database.postgres.require-tls = %v\n", c.Persistence.Database.PostgresOptions.RequireTLS)

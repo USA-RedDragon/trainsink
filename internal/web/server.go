@@ -44,13 +44,19 @@ type server struct {
 	latency  prometheus.Histogram
 }
 
+// Handler keeps the public API separate from its private Prometheus registry.
+type Handler struct {
+	http.Handler
+	Metrics http.Handler
+}
+
 // New returns a handler with its own token set and Prometheus registry.
-func New(db store.Store, tokens []string) http.Handler {
+func New(db store.Store, tokens []string) *Handler {
 	return NewWithStorage(db, tokens, nil)
 }
 
 // NewWithStorage enables authenticated upload and download routes.
-func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) http.Handler {
+func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) *Handler {
 	s := &server{db: db,
 		points:   prometheus.NewCounter(prometheus.CounterOpts{Name: pointsMetric, Help: "New or changed points committed."}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: requestsMetric, Help: "Ingestion requests by endpoint and outcome."}, []string{"endpoint", "code", "reason"}),
@@ -62,7 +68,8 @@ func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) ht
 		s.tokens = append(s.tokens, sha256.Sum256([]byte(token)))
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET "+metricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+	metrics := http.NewServeMux()
+	metrics.Handle("GET "+metricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET "+readyPath, s.ready)
 	for _, route := range []string{batchPath, evalsPath, artifactsPath} {
@@ -79,13 +86,14 @@ func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) ht
 			w.WriteHeader(code)
 		})
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if objects != nil && strings.HasPrefix(r.URL.Path, artifactsPath+"/") && (r.Method == http.MethodPut || r.Method == http.MethodGet) {
 			s.transfer(w, r, objects)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+	return &Handler{Handler: api, Metrics: metrics}
 }
 
 func (s *server) ready(w http.ResponseWriter, r *http.Request) {

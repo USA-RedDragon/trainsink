@@ -458,7 +458,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 	return rr
 }
 
-func testOperations(t *testing.T, h http.Handler, db *testDB) {
+func testOperations(t *testing.T, h *web.Handler, db *testDB) {
 	t.Helper()
 	if got := get(h, "/healthz"); got.Code != http.StatusOK {
 		t.Error(got)
@@ -473,7 +473,7 @@ func testOperations(t *testing.T, h http.Handler, db *testDB) {
 			t.Error(got)
 		}
 	}
-	text := get(h, "/metrics").Body.String()
+	text := get(h.Metrics, "/metrics").Body.String()
 	for _, want := range []string{"trainsink_points_total ", "trainsink_request_duration_seconds_count", `trainsink_requests_total{code="401",endpoint="batch",reason="auth"} 1`, `reason="bad_json"`, `reason="too_large"`, `reason="validation"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %s", want)

@@ -55,14 +55,15 @@ Every POST and every object transfer requires a bearer token. Send one JSON obje
 | GET | `/v1/artifacts/{run}/{kind}/{step}/{name}` | Stream a managed object | 200, 400, 401, 404, 503 |
 | GET | <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> | Process health | 200 |
 | GET | <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> | Database readiness | 200, 503 |
-| GET | <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> | Prometheus metrics | 200, 500 |
+| GET | <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> | Prometheus metrics (separate listener only) | 200, 500 |
 
 See [request examples, retries and errors](DESIGN.md).
 
 ### HTTP
 
 - trainsink serves plain HTTP. Terminate HTTPS upstream for remote access.
-- Only `/healthz`, `/readyz` and `/metrics` are public.
+- Only `/healthz` and `/readyz` are unauthenticated on the API listener.
+- Enable `metrics.enabled` for `/metrics` on port 9000 or `pprof.enabled` for `/debug/pprof/` on port 6060. Both are off by default. Neither listener authenticates requests. Bind them to a private address or restrict access with network policy. Trusted proxies affect client addresses in debug logs, not access control.
 
 ## Artifacts
 
@@ -130,6 +131,14 @@ Settings override defaults in this order: [YAML file](config.example.yaml), envi
 | `log-level`                                 | string         | `info`        | `TRAINSINK_LOG_LEVEL`                                 | `--log-level`                                 | Logging level: debug, info, warn or error                                       |
 | `http.bind`                                 | string         | `::`          | `TRAINSINK_HTTP_BIND`                                 | `--http.bind`                                 | Listen address without brackets                                                 |
 | `http.port`                                 | integer        | `8080`        | `TRAINSINK_HTTP_PORT`                                 | `-p`, `--http.port`                           | Listen port                                                                     |
+| `metrics.enabled`                           | boolean        | `false`       | `TRAINSINK_METRICS_ENABLED`                           | `--metrics.enabled`                           | Serve Prometheus metrics on a separate listener                                 |
+| `metrics.bind`                              | string         | `[::]`        | `TRAINSINK_METRICS_BIND`                              | `--metrics.bind`                              | Metrics listen address                                                          |
+| `metrics.port`                              | integer        | `9000`        | `TRAINSINK_METRICS_PORT`                              | `--metrics.port`                              | Metrics listen port                                                             |
+| `metrics.trusted-proxies`                   | list of string |               | `TRAINSINK_METRICS_TRUSTED_PROXIES`                   | `--metrics.trusted-proxies`                   | Proxy IPs or CIDRs trusted for metrics client addresses                         |
+| `pprof.enabled`                             | boolean        | `false`       | `TRAINSINK_PPROF_ENABLED`                             | `--pprof.enabled`                             | Serve Go profiles on a separate listener                                        |
+| `pprof.bind`                                | string         | `[::]`        | `TRAINSINK_PPROF_BIND`                                | `--pprof.bind`                                | Profiling listen address                                                        |
+| `pprof.port`                                | integer        | `6060`        | `TRAINSINK_PPROF_PORT`                                | `--pprof.port`                                | Profiling listen port                                                           |
+| `pprof.trusted-proxies`                     | list of string |               | `TRAINSINK_PPROF_TRUSTED_PROXIES`                     | `--pprof.trusted-proxies`                     | Proxy IPs or CIDRs trusted for profiling client addresses                       |
 | `persistence.database.driver`               | string         | `postgres`    | `TRAINSINK_PERSISTENCE_DATABASE_DRIVER`               | `--persistence.database.driver`               | Database driver (postgres, mysql or sqlite)                                     |
 | `persistence.database.postgres.dsn`         | string         |               | `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN`         | `--persistence.database.postgres.dsn`         | PostgreSQL connection string (secret)                                           |
 | `persistence.database.postgres.require-tls` | boolean        | `true`        | `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_REQUIRE_TLS` | `--persistence.database.postgres.require-tls` | Reject plaintext connections, including fallback hosts                          |
@@ -164,6 +173,10 @@ Flags:
       --http.bind string                                         Listen address without brackets (default "::")
   -p, --http.port uint16                                         Listen port (default 8080)
       --log-level string                                         Logging level: debug, info, warn or error (default "info")
+      --metrics.bind string                                      Metrics listen address (default "[::]")
+      --metrics.enabled[=true|false]                             Serve Prometheus metrics on a separate listener
+      --metrics.port uint16                                      Metrics listen port (default 9000)
+      --metrics.trusted-proxies strings                          Proxy IPs or CIDRs trusted for metrics client addresses
       --persistence.database.driver string                       Database driver (postgres, mysql or sqlite) (default "postgres")
       --persistence.database.mysql.dsn string                    MySQL connection string
       --persistence.database.mysql.require-tls[=true|false]      Reject plaintext connections and fallback to plaintext (default true)
@@ -180,6 +193,10 @@ Flags:
       --persistence.uploads.s3.path-style[=true|false]           Use path-style S3 addressing
       --persistence.uploads.s3.region string                     S3 signing region (default "us-east-1")
       --persistence.uploads.s3.secret-key string                 Optional static S3 secret access key
+      --pprof.bind string                                        Profiling listen address (default "[::]")
+      --pprof.enabled[=true|false]                               Serve Go profiles on a separate listener
+      --pprof.port uint16                                        Profiling listen port (default 6060)
+      --pprof.trusted-proxies strings                            Proxy IPs or CIDRs trusted for profiling client addresses
       --tokens strings                                           Accepted bearer tokens (comma-separated in the environment)
   -v, --version[=true|false]                                     version for trainsink
 ```

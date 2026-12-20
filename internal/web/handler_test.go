@@ -45,7 +45,7 @@ func TestHandlerStore(t *testing.T) {
 			t.Errorf("backend failure: %v", got)
 		}
 	}
-	if !strings.Contains(get(h, "/metrics").Body.String(), "trainsink_points_total 2\n") {
+	if !strings.Contains(get(h.Metrics, "/metrics").Body.String(), "trainsink_points_total 2\n") {
 		t.Error("failed writes counted as committed")
 	}
 }
