@@ -230,6 +230,9 @@ func resolve(ctx context.Context, tx *query.Query, in Run) (int32, error) {
 		return row.ID, err
 	}
 	row := rows[0]
+	if in.Group == nil && in.Host == nil && in.Tags == nil && len(in.Params) == 0 {
+		return row.ID, nil
+	}
 	if in.Group != nil {
 		row.GroupName = in.Group
 	}

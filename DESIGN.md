@@ -67,7 +67,15 @@ POST <!-- docgen:const pkg=internal/web name=artifactsPath -->`/v1/artifacts`<!-
 
 The `uri` field accepts any absolute URI scheme, including `gs://bucket.example.com/a`, `https://example.com/a`, `file:///models/a` and `urn:example:asset`. Use a stable identifier without userinfo, query or fragment. Percent-encode reserved data. trainsink preserves the exact string as part of the key.
 
-Never give trainsink storage credentials. It neither receives file contents nor fetches objects.
+### Managed uploads
+
+To let trainsink store the bytes, use `PUT /v1/artifacts/{run}/{kind}/{step}/{name}`. `GET` on the same path streams them back. Both require a bearer token. Use a dedicated directory or bucket: any accepted token can read every valid key there. A registered external URI is never fetched. The three text segments must be 1 to 255 ASCII letters, digits, underscores, hyphens or dots, with no leading dot. Use a canonical signed decimal step. Encoded separators, traversal and empty segments are invalid.
+
+The server counts and hashes the incoming stream without requiring a content length. The configured byte limit applies to the stream itself. Send `X-Content-SHA256` as hexadecimal or `Digest: sha-256=<base64>` to require a match. A mismatch returns `400`; an oversized object returns `413`. Transfers have a one-hour deadline rather than the JSON timeouts below.
+
+Filesystem uploads sync a temporary file in the destination directory and publish atomically without replacement. Linux uses a no-replace rename; other platforms use a hard link. S3 sends one fixed-size part at a time (16 MiB by default, at most 10,000 parts) and completes with `If-None-Match: *`. Failure or disconnect removes the temporary file or attempts an independent multipart abort. Configure an incomplete-upload lifecycle policy for crashes and network outages.
+
+Only after publication does the server commit the URI, SHA-256 and length to the database. A database failure may leave a complete object without a row. Retry the same bytes to repair the registration. A matching existing object returns `200` without replacing it. Different bytes return `409`. Never use the external registration endpoint to modify managed keys.
 
 <!-- docgen:code file=internal/web/testdata/artifacts.json -->
 ```json

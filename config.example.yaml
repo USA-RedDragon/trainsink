@@ -23,5 +23,28 @@ persistence:
     sqlite:
       # SQLite database file path
       # path: ""
+  uploads:
+    # Upload storage driver (filesystem or s3)
+    driver: "filesystem"
+    filesystem:
+      # Directory for uploaded files
+      directory: "uploads"
+    s3:
+      # Optional S3 endpoint URL
+      # endpoint: ""
+      # S3 signing region
+      region: "us-east-1"
+      # S3 bucket for uploads
+      # bucket: ""
+      # Use path-style S3 addressing
+      path-style: false
+      # Optional static S3 access key ID
+      # access-key: "(secret)"
+      # Optional static S3 secret access key
+      # secret-key: "(secret)"
+      # S3 multipart upload part size in bytes (5 MiB to 5 GiB)
+      part-size: 16777216
+    # Maximum bytes per upload
+    max-bytes: 10737418240
 # Accepted bearer tokens (comma-separated in the environment)
 # tokens: "(secret)"

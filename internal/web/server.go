@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/USA-RedDragon/trainsink/internal/storage"
 	"github.com/USA-RedDragon/trainsink/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -45,6 +46,11 @@ type server struct {
 
 // New returns a handler with its own token set and Prometheus registry.
 func New(db store.Store, tokens []string) http.Handler {
+	return NewWithStorage(db, tokens, nil)
+}
+
+// NewWithStorage enables authenticated upload and download routes.
+func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) http.Handler {
 	s := &server{db: db,
 		points:   prometheus.NewCounter(prometheus.CounterOpts{Name: pointsMetric, Help: "New or changed points committed."}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: requestsMetric, Help: "Ingestion requests by endpoint and outcome."}, []string{"endpoint", "code", "reason"}),
@@ -73,7 +79,13 @@ func New(db store.Store, tokens []string) http.Handler {
 			w.WriteHeader(code)
 		})
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if objects != nil && strings.HasPrefix(r.URL.Path, artifactsPath+"/") && (r.Method == http.MethodPut || r.Method == http.MethodGet) {
+			s.transfer(w, r, objects)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) ready(w http.ResponseWriter, r *http.Request) {

@@ -17,10 +17,11 @@ export TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN='postgres://writer:password@d
 export TRAINSINK_TOKENS="$(openssl rand -hex 32)"
 ```
 
-[Apply the migrations](#database) from the repository root, then start trainsink:
+[Apply the migrations](#database) from the repository root. Create `uploads` and grant UID 65532 write access, then start trainsink:
 
 ```sh
 docker run --rm -d --name trainsink -p 127.0.0.1:8080:8080 \
+  -v "$PWD/uploads:/uploads" \
   -e TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN \
   -e TRAINSINK_TOKENS \
   ghcr.io/usa-reddragon/trainsink:beta
@@ -43,7 +44,7 @@ Expect `200 OK` with an empty body. Repeating the request does not duplicate the
 
 ## API
 
-Every POST requires a bearer token. Send one JSON object or an array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request.
+Every POST and every object transfer requires a bearer token. Send one JSON object or an array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request.
 
 | Method | Path | Input or purpose | Status |
 | --- | --- | --- | --- |
@@ -59,7 +60,28 @@ See [request examples, retries and errors](DESIGN.md).
 ### HTTP
 
 - trainsink serves plain HTTP. Terminate HTTPS upstream for remote access.
-- The three GET endpoints do not require a token.
+- Only `/healthz`, `/readyz` and `/metrics` are public.
+
+## Artifacts
+
+Use `PUT` and `GET` on `/v1/artifacts/{run}/{kind}/{step}/{name}` with one bearer token. These examples assume `TRAINSINK_TOKENS` contains a single token. Set `TRAINSINK_URL` for a remote server. The example creates two files in the current directory.
+
+<!-- docgen:code file=internal/web/testdata/artifact-transfer.sh -->
+```sh
+url="${TRAINSINK_URL:-http://localhost:8080}/v1/artifacts/trial-1/checkpoint/2048/example.bin"
+printf 'example checkpoint' > example.bin
+curl --fail --silent --show-error -H "Authorization: Bearer ${TRAINSINK_TOKENS}" \
+  -H "X-Content-SHA256: $(sha256sum example.bin | cut -d ' ' -f 1)" \
+  --upload-file example.bin "$url"
+curl --fail --silent --show-error -H "Authorization: Bearer ${TRAINSINK_TOKENS}" \
+  --output restored.bin "$url"
+cmp example.bin restored.bin
+```
+<!-- /docgen:code -->
+
+The default driver stores objects under `uploads`. Mount a persistent directory writable by UID 65532 at `/uploads` in the container. To use S3, set `persistence.uploads.driver` to `s3` and select a dedicated bucket and region. The standard AWS credential chain is used unless you supply both keys. For a compatible service, set the endpoint and, if needed, path-style addressing. The service must honor conditional multipart completion. Mount trusted CA certificates for HTTPS in the scratch image.
+
+You can stream without a content length. Repeating the same upload returns `200`; different bytes at that key return `409`. `POST /v1/artifacts` still registers metadata for objects managed elsewhere. See [storage and retry rules](DESIGN.md) and the [configuration table](#configuration).
 
 ## Database
 
@@ -101,18 +123,28 @@ Settings override defaults in this order: [YAML file](config.example.yaml), envi
 
 <!-- configulator:begin -->
 
-| Key                                         | Type           | Default    | Environment                                           | Flag                                          | Description                                                                     |
-|---------------------------------------------|----------------|------------|-------------------------------------------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
-| `log-level`                                 | string         | `info`     | `TRAINSINK_LOG_LEVEL`                                 | `--log-level`                                 | Logging level: debug, info, warn or error                                       |
-| `http.bind`                                 | string         | `::`       | `TRAINSINK_HTTP_BIND`                                 | `--http.bind`                                 | Listen address without brackets                                                 |
-| `http.port`                                 | integer        | `8080`     | `TRAINSINK_HTTP_PORT`                                 | `-p`, `--http.port`                           | Listen port                                                                     |
-| `persistence.database.driver`               | string         | `postgres` | `TRAINSINK_PERSISTENCE_DATABASE_DRIVER`               | `--persistence.database.driver`               | Database driver (postgres, mysql or sqlite)                                     |
-| `persistence.database.postgres.dsn`         | string         |            | `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN`         | `--persistence.database.postgres.dsn`         | PostgreSQL connection string (secret)                                           |
-| `persistence.database.postgres.require-tls` | boolean        | `true`     | `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_REQUIRE_TLS` | `--persistence.database.postgres.require-tls` | Reject plaintext connections, including fallback hosts                          |
-| `persistence.database.mysql.dsn`            | string         |            | `TRAINSINK_PERSISTENCE_DATABASE_MYSQL_DSN`            | `--persistence.database.mysql.dsn`            | MySQL connection string (secret)                                                |
-| `persistence.database.mysql.require-tls`    | boolean        | `true`     | `TRAINSINK_PERSISTENCE_DATABASE_MYSQL_REQUIRE_TLS`    | `--persistence.database.mysql.require-tls`    | Reject plaintext connections and fallback to plaintext                          |
-| `persistence.database.sqlite.path`          | string         |            | `TRAINSINK_PERSISTENCE_DATABASE_SQLITE_PATH`          | `--persistence.database.sqlite.path`          | SQLite database file path                                                       |
-| `tokens`                                    | list of string |            | `TRAINSINK_TOKENS`                                    | `--tokens`                                    | Accepted bearer tokens (comma-separated in the environment) (required) (secret) |
+| Key                                         | Type           | Default       | Environment                                           | Flag                                          | Description                                                                     |
+|---------------------------------------------|----------------|---------------|-------------------------------------------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
+| `log-level`                                 | string         | `info`        | `TRAINSINK_LOG_LEVEL`                                 | `--log-level`                                 | Logging level: debug, info, warn or error                                       |
+| `http.bind`                                 | string         | `::`          | `TRAINSINK_HTTP_BIND`                                 | `--http.bind`                                 | Listen address without brackets                                                 |
+| `http.port`                                 | integer        | `8080`        | `TRAINSINK_HTTP_PORT`                                 | `-p`, `--http.port`                           | Listen port                                                                     |
+| `persistence.database.driver`               | string         | `postgres`    | `TRAINSINK_PERSISTENCE_DATABASE_DRIVER`               | `--persistence.database.driver`               | Database driver (postgres, mysql or sqlite)                                     |
+| `persistence.database.postgres.dsn`         | string         |               | `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN`         | `--persistence.database.postgres.dsn`         | PostgreSQL connection string (secret)                                           |
+| `persistence.database.postgres.require-tls` | boolean        | `true`        | `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_REQUIRE_TLS` | `--persistence.database.postgres.require-tls` | Reject plaintext connections, including fallback hosts                          |
+| `persistence.database.mysql.dsn`            | string         |               | `TRAINSINK_PERSISTENCE_DATABASE_MYSQL_DSN`            | `--persistence.database.mysql.dsn`            | MySQL connection string (secret)                                                |
+| `persistence.database.mysql.require-tls`    | boolean        | `true`        | `TRAINSINK_PERSISTENCE_DATABASE_MYSQL_REQUIRE_TLS`    | `--persistence.database.mysql.require-tls`    | Reject plaintext connections and fallback to plaintext                          |
+| `persistence.database.sqlite.path`          | string         |               | `TRAINSINK_PERSISTENCE_DATABASE_SQLITE_PATH`          | `--persistence.database.sqlite.path`          | SQLite database file path                                                       |
+| `persistence.uploads.driver`                | string         | `filesystem`  | `TRAINSINK_PERSISTENCE_UPLOADS_DRIVER`                | `--persistence.uploads.driver`                | Upload storage driver (filesystem or s3)                                        |
+| `persistence.uploads.filesystem.directory`  | string         | `uploads`     | `TRAINSINK_PERSISTENCE_UPLOADS_FILESYSTEM_DIRECTORY`  | `--persistence.uploads.filesystem.directory`  | Directory for uploaded files                                                    |
+| `persistence.uploads.s3.endpoint`           | string         |               | `TRAINSINK_PERSISTENCE_UPLOADS_S3_ENDPOINT`           | `--persistence.uploads.s3.endpoint`           | Optional S3 endpoint URL                                                        |
+| `persistence.uploads.s3.region`             | string         | `us-east-1`   | `TRAINSINK_PERSISTENCE_UPLOADS_S3_REGION`             | `--persistence.uploads.s3.region`             | S3 signing region                                                               |
+| `persistence.uploads.s3.bucket`             | string         |               | `TRAINSINK_PERSISTENCE_UPLOADS_S3_BUCKET`             | `--persistence.uploads.s3.bucket`             | S3 bucket for uploads                                                           |
+| `persistence.uploads.s3.path-style`         | boolean        | `false`       | `TRAINSINK_PERSISTENCE_UPLOADS_S3_PATH_STYLE`         | `--persistence.uploads.s3.path-style`         | Use path-style S3 addressing                                                    |
+| `persistence.uploads.s3.access-key`         | string         |               | `TRAINSINK_PERSISTENCE_UPLOADS_S3_ACCESS_KEY`         | `--persistence.uploads.s3.access-key`         | Optional static S3 access key ID (secret)                                       |
+| `persistence.uploads.s3.secret-key`         | string         |               | `TRAINSINK_PERSISTENCE_UPLOADS_S3_SECRET_KEY`         | `--persistence.uploads.s3.secret-key`         | Optional static S3 secret access key (secret)                                   |
+| `persistence.uploads.s3.part-size`          | integer        | `16777216`    | `TRAINSINK_PERSISTENCE_UPLOADS_S3_PART_SIZE`          | `--persistence.uploads.s3.part-size`          | S3 multipart upload part size in bytes (5 MiB to 5 GiB)                         |
+| `persistence.uploads.max-bytes`             | integer        | `10737418240` | `TRAINSINK_PERSISTENCE_UPLOADS_MAX_BYTES`             | `--persistence.uploads.max-bytes`             | Maximum bytes per upload                                                        |
+| `tokens`                                    | list of string |               | `TRAINSINK_TOKENS`                                    | `--tokens`                                    | Accepted bearer tokens (comma-separated in the environment) (required) (secret) |
 
 <!-- configulator:end -->
 
@@ -136,6 +168,16 @@ Flags:
       --persistence.database.postgres.dsn string                 PostgreSQL connection string
       --persistence.database.postgres.require-tls[=true|false]   Reject plaintext connections, including fallback hosts (default true)
       --persistence.database.sqlite.path string                  SQLite database file path
+      --persistence.uploads.driver string                        Upload storage driver (filesystem or s3) (default "filesystem")
+      --persistence.uploads.filesystem.directory string          Directory for uploaded files (default "uploads")
+      --persistence.uploads.max-bytes int                        Maximum bytes per upload (default 10737418240)
+      --persistence.uploads.s3.access-key string                 Optional static S3 access key ID
+      --persistence.uploads.s3.bucket string                     S3 bucket for uploads
+      --persistence.uploads.s3.endpoint string                   Optional S3 endpoint URL
+      --persistence.uploads.s3.part-size int                     S3 multipart upload part size in bytes (5 MiB to 5 GiB) (default 16777216)
+      --persistence.uploads.s3.path-style[=true|false]           Use path-style S3 addressing
+      --persistence.uploads.s3.region string                     S3 signing region (default "us-east-1")
+      --persistence.uploads.s3.secret-key string                 Optional static S3 secret access key
       --tokens strings                                           Accepted bearer tokens (comma-separated in the environment)
   -v, --version[=true|false]                                     version for trainsink
 ```

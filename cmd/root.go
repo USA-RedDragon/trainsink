@@ -13,6 +13,7 @@ import (
 
 	"github.com/USA-RedDragon/configulator/v2"
 	"github.com/USA-RedDragon/trainsink/internal/config"
+	"github.com/USA-RedDragon/trainsink/internal/storage"
 	"github.com/USA-RedDragon/trainsink/internal/store"
 	"github.com/USA-RedDragon/trainsink/internal/web"
 	"github.com/lmittmann/tint"
@@ -53,6 +54,10 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	defer db.Close()
+	objects, err := storage.New(ctx, cfg.Persistence.Uploads)
+	if err != nil {
+		return fmt.Errorf("open artifact storage: %w", err)
+	}
 	addr := net.JoinHostPort(cfg.HTTP.Bind, strconv.Itoa(int(cfg.HTTP.Port)))
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", addr)
@@ -60,7 +65,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	srv := &http.Server{
-		Handler:           web.New(db, cfg.Tokens),
+		Handler:           web.NewWithStorage(db, cfg.Tokens, objects),
 		ReadHeaderTimeout: headerTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      responseTimeout,

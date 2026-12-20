@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"slices"
@@ -31,6 +32,13 @@ func writeItem(ctx context.Context, q *query.Query, id int32, catalog map[string
 		}
 		row := model.Artifact{RunID: id, Step: *item.Step, Kind: a.Kind, URI: a.URI, Bytes: *a.Bytes, SHA256: a.SHA256, Meta: meta}
 		f := q.Artifact
+		existing, err := f.WithContext(ctx).Where(f.RunID.Eq(id), f.Step.Eq(row.Step), f.Kind.Eq(row.Kind), f.URI.Eq(row.URI)).Limit(1).Find()
+		if err != nil {
+			return 0, err
+		}
+		if len(existing) == 1 && existing[0].SHA256 == row.SHA256 && existing[0].Bytes == row.Bytes && bytes.Equal(existing[0].Meta, meta) {
+			return 0, nil
+		}
 		upsert := conflict([]field.Expr{f.RunID, f.Step, f.Kind, f.URI}, f.Bytes, f.SHA256, f.Meta)
 		return 0, q.Artifact.WithContext(ctx).Clauses(upsert).Create(&row)
 	}
