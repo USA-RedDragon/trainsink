@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/USA-RedDragon/trainsink/internal/store"
 	"github.com/USA-RedDragon/trainsink/internal/web"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -93,7 +94,7 @@ func send(t *testing.T, h http.Handler, body string) {
 func TestPostgres(t *testing.T) {
 	t.Parallel()
 	db := database(t)
-	h := web.New(db, []string{token})
+	h := web.New(store.NewPostgres(db), []string{token})
 	if got := get(h, "/readyz"); got.Code != http.StatusServiceUnavailable || !strings.Contains(got.Body.String(), "last_point_at") {
 		t.Error(got)
 	}
@@ -233,7 +234,6 @@ func testArtifactURIs(t *testing.T, h http.Handler, db *pgxpool.Pool, body strin
 		}
 	}
 	check(t, db, "SELECT count(*) FROM artifacts WHERE kind='checkpoint'", len(valid)+1)
-
 }
 
 func get(h http.Handler, path string) *httptest.ResponseRecorder {

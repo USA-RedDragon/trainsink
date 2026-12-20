@@ -13,17 +13,20 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/store"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 const validation = "validation"
 
+// Store checks readiness and commits each batch as a unit.
+type Store interface {
+	Ready(context.Context) error
+	Write(context.Context, []store.Iteration) (int64, error)
+}
+
 type server struct {
-	db       *pgxpool.Pool
+	db       Store
 	tokens   [][sha256.Size]byte
 	points   prometheus.Counter
 	requests *prometheus.CounterVec
@@ -31,7 +34,7 @@ type server struct {
 }
 
 // New returns a handler with its own token set and Prometheus registry.
-func New(db *pgxpool.Pool, tokens []string) http.Handler {
+func New(db Store, tokens []string) http.Handler {
 	s := &server{db: db,
 		points:   prometheus.NewCounter(prometheus.CounterOpts{Name: "trainsink_points_total", Help: "New or changed points committed."}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "trainsink_requests_total", Help: "Ingestion requests by endpoint and outcome."}, []string{"endpoint", "code", "reason"}),
@@ -65,12 +68,12 @@ func New(db *pgxpool.Pool, tokens []string) http.Handler {
 func (s *server) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	if _, err := s.db.Exec(ctx, `SELECT last_point_at FROM public.runs LIMIT 0`); err != nil {
-		if pg, ok := errors.AsType[*pgconn.PgError](err); ok && pg.Code == "42703" {
-			http.Error(w, "missing runs.last_point_at: apply migrations/002.sql", http.StatusServiceUnavailable)
+	if err := s.db.Ready(ctx); err != nil {
+		if errors.Is(err, store.ErrSchema) {
+			http.Error(w, store.ErrSchema.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		http.Error(w, "database or schema unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 	}
 }
 
@@ -105,15 +108,15 @@ func (s *server) ingest(w http.ResponseWriter, r *http.Request) (int, string, st
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	count, err := store.Write(ctx, s.db, items)
+	count, err := s.db.Write(ctx, items)
 	if errors.Is(err, store.ErrCatalogFull) {
 		return http.StatusConflict, validation, "not enough metric IDs remaining"
 	}
-	if errors.Is(err, pgx.ErrTooManyRows) {
+	if errors.Is(err, store.ErrAmbiguousRun) {
 		return http.StatusConflict, validation, "ambiguous run name"
 	}
-	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && strings.HasPrefix(pg.Code, "22") {
-		return http.StatusBadRequest, validation, "value cannot be represented in PostgreSQL"
+	if errors.Is(err, store.ErrInvalidValue) {
+		return http.StatusBadRequest, validation, "value cannot be represented in storage"
 	}
 	if err != nil {
 		return http.StatusServiceUnavailable, "database", "database write failed"

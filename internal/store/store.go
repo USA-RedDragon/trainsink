@@ -8,9 +8,10 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Run describes the metadata recorded on the first write.
@@ -56,8 +57,12 @@ func resolve(ctx context.Context, tx pgx.Tx, run Run) (int32, error) {
 	return id, err
 }
 
-// ErrCatalogFull means there are not enough remaining smallint IDs.
-var ErrCatalogFull = errors.New("metric catalog full")
+var (
+	ErrSchema       = errors.New("missing runs.last_point_at: apply migrations/002.sql")
+	ErrCatalogFull  = errors.New("metric catalog full")
+	ErrAmbiguousRun = errors.New("ambiguous run name")
+	ErrInvalidValue = errors.New("invalid value")
+)
 
 func register(ctx context.Context, tx pgx.Tx, names []string) error {
 	const missing = `SELECT n FROM unnest($1::text[]) AS names(n)
@@ -108,10 +113,10 @@ func collect(items []Iteration) (map[string]Run, []string) {
 }
 
 // Write returns the number of new or changed points after commit.
-func Write(ctx context.Context, db *pgxpool.Pool, items []Iteration) (int64, error) {
+func (p *Postgres) Write(ctx context.Context, items []Iteration) (int64, error) {
 	runs, names := collect(items)
 	var count int64
-	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		ids := make(map[string]int32, len(runs))
 		// runs.name has no unique constraint. All writers lock names in the same order.
 		for _, name := range slices.Sorted(maps.Keys(runs)) {
@@ -147,6 +152,12 @@ func Write(ctx context.Context, db *pgxpool.Pool, items []Iteration) (int64, err
 		}
 		return nil
 	})
+	if errors.Is(err, pgx.ErrTooManyRows) {
+		return 0, ErrAmbiguousRun
+	}
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && strings.HasPrefix(pg.Code, "22") {
+		return 0, ErrInvalidValue
+	}
 	if err != nil {
 		return 0, err
 	}
