@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -143,7 +144,16 @@ func testMigrations(t *testing.T, db *testDB, st store.Store, h http.Handler) {
 	}
 	missing()
 	db.exec(t, `INSERT INTO runs(name,lane) VALUES ('upgrade','baseline')`)
-	db.exec(t, `INSERT INTO evals(run_id,step,opponent,mode,score,lo,hi,games,details)
+	legacy, err := db.QueryContext(t.Context(), `SELECT * FROM evals LIMIT 0`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := legacy.Columns()
+	_ = legacy.Close()
+	if err != nil || len(columns) != 9 {
+		t.Fatalf("legacy evaluation columns: %v %v", columns, err)
+	}
+	db.exec(t, `INSERT INTO evals
  SELECT id,17,'eval','holdout',0.6,0.4,0.8,10,'{"accepted":6}' FROM runs WHERE name='upgrade'`)
 	db.migrate(t, "004.sql")
 	if got := get(h, "/readyz"); got.Code != http.StatusOK {
@@ -151,7 +161,7 @@ func testMigrations(t *testing.T, db *testDB, st store.Store, h http.Handler) {
 	}
 	check(t, db, `SELECT count(*) FROM evals JOIN runs ON runs.id=run_id WHERE runs.name='upgrade' AND group_name='baseline'
  AND step=17 AND evals.name='eval/holdout' AND value=0.6 AND lo=0.4 AND hi=0.8 AND n=10`, 1)
-	checkJSON(t, db, `SELECT details FROM evals WHERE step=17`, `{"accepted":6,"mode":"holdout","opponent":"eval"}`)
+	checkJSON(t, db, `SELECT details FROM evals WHERE step=17`, fmt.Sprintf(`{"accepted":6,%q:"holdout",%q:"eval"}`, columns[3], columns[2]))
 	db.exec(t, `DELETE FROM evals WHERE run_id IN (SELECT id FROM runs WHERE name='upgrade')`)
 	db.exec(t, `DELETE FROM runs WHERE name='upgrade'`)
 }
@@ -246,6 +256,16 @@ func testDatabase(t *testing.T, db *testDB) {
 	st := db.openStore(t)
 	h := web.New(st, []string{token})
 	testMigrations(t, db, st, h)
+	var sample store.Iteration
+	if err := json.Unmarshal([]byte(iteration), &sample); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.Write(t.Context(), []store.Iteration{sample}); err != nil || n != 2 {
+		t.Fatalf("initial JSON write: changed=%d err=%v", n, err)
+	}
+	if n, err := st.Write(t.Context(), []store.Iteration{sample}); err != nil || n != 0 {
+		t.Fatalf("JSON replay: changed=%d err=%v", n, err)
+	}
 	send(t, h, iteration)
 	send(t, h, iteration)
 	if db.postgres() {

@@ -3,11 +3,11 @@ package model
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"time"
 
 	"github.com/lib/pq"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -46,8 +46,8 @@ type Run struct {
 	GroupName   *string
 	Host        *string
 	Started     *time.Time
-	Params      datatypes.JSON
-	Tags        Tags `gorm:"type:text"`
+	Params      jsontext.Value `gorm:"serializer:json"`
+	Tags        Tags           `gorm:"type:text"`
 	LastPointAt *time.Time
 }
 
@@ -71,7 +71,7 @@ type Eval struct {
 	Lo      *float64
 	Hi      *float64
 	N       *int32
-	Details datatypes.JSON
+	Details jsontext.Value `gorm:"serializer:json"`
 }
 
 type Artifact struct {
@@ -81,7 +81,7 @@ type Artifact struct {
 	URI    string
 	SHA256 string `gorm:"column:sha256"`
 	Bytes  int64
-	Meta   datatypes.JSON
+	Meta   jsontext.Value `gorm:"serializer:json"`
 }
 
 type SchemaVersion struct {
