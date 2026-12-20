@@ -57,7 +57,7 @@ func database(t *testing.T) *pgxpool.Pool {
 	if !strings.HasPrefix(socket, "/") || !strings.HasPrefix(filepath.Base(socket), "trainsink.") {
 		t.Fatal("expected a private test socket")
 	}
-	cfg, err := pgxpool.ParseConfig("user=trainmetrics dbname=trainmetrics sslmode=disable")
+	cfg, err := pgxpool.ParseConfig("user=writer dbname=experiments sslmode=disable")
 	if err != nil {
 		t.Fatal(err)
 	}
