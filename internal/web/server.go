@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,6 +39,7 @@ const (
 )
 
 type server struct {
+	decoders sync.Pool
 	db       store.Store
 	tokens   [][sha256.Size]byte
 	points   prometheus.Counter
@@ -139,12 +141,15 @@ func (s *server) ingest(w http.ResponseWriter, r *http.Request) (int, string, st
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		return http.StatusUnauthorized, "auth", "bearer token required"
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimitMiB<<20))
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		return http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("body exceeds %d MiB", bodyLimitMiB)
+	body := http.MaxBytesReader(w, r.Body, bodyLimitMiB<<20)
+	items, err := s.decode(r.URL.Path, body)
+	if err != nil {
+		_, readErr := io.Copy(io.Discard, body)
+		if _, ok := errors.AsType[*http.MaxBytesError](readErr); ok {
+			return http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("body exceeds %d MiB", bodyLimitMiB)
+		}
 	}
-	items, decodeErr := decode(r.URL.Path, data)
-	if err != nil || decodeErr != nil || len(items) == 0 {
+	if err != nil || len(items) == 0 {
 		return http.StatusBadRequest, "bad_json", "expected a JSON object or nonempty array with known fields and finite numbers"
 	}
 	if message := validateBatch(items); message != "" {

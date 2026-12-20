@@ -1,12 +1,16 @@
 package web
 
 import (
-	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"io"
 	"maps"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/USA-RedDragon/trainsink/internal/store"
 )
@@ -49,28 +53,41 @@ func validate(item store.Iteration) string {
 	return ""
 }
 
-func parse[T any](data []byte) ([]T, error) {
+func parse[T any](decoders *sync.Pool, data io.Reader) ([]T, error) {
+	dec, _ := decoders.Get().(*jsontext.Decoder)
+	if dec == nil {
+		dec = jsontext.NewDecoder(data)
+	} else {
+		dec.Reset(data)
+	}
 	strict := json.RejectUnknownMembers(true)
-	if bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte("{")) {
-		var row T
-		if err := json.Unmarshal(data, &row, strict); err != nil {
+	var rows []T
+	if dec.PeekKind() == '{' {
+		rows = make([]T, 1)
+		if err := json.UnmarshalDecode(dec, &rows[0], strict); err != nil {
 			return nil, err
 		}
-		return []T{row}, nil
+	} else if err := json.UnmarshalDecode(dec, &rows, strict); err != nil {
+		return nil, err
 	}
-	var rows []T
-	err := json.Unmarshal(data, &rows, strict)
-	return rows, err
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) || errors.Unwrap(err) != nil {
+		return nil, errors.New("expected end of JSON input")
+	}
+	if dec.InputOffset() <= 128<<10 {
+		dec.Reset(http.NoBody)
+		decoders.Put(dec)
+	}
+	return rows, nil
 }
 
-func decode(path string, data []byte) ([]store.Iteration, error) {
+func (s *server) decode(path string, data io.Reader) ([]store.Iteration, error) {
 	var items []store.Iteration
 	if path == artifactsPath {
 		rows, err := parse[struct {
 			Run  store.Run `json:"run"`
 			Step *int64    `json:"step"`
 			store.Artifact
-		}](data)
+		}](&s.decoders, data)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +101,7 @@ func decode(path string, data []byte) ([]store.Iteration, error) {
 			Run  store.Run `json:"run"`
 			Step *int64    `json:"step"`
 			store.Eval
-		}](data)
+		}](&s.decoders, data)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +110,7 @@ func decode(path string, data []byte) ([]store.Iteration, error) {
 		}
 		return items, nil
 	}
-	return parse[store.Iteration](data)
+	return parse[store.Iteration](&s.decoders, data)
 }
 func validateBatch(items []store.Iteration) string {
 	type key struct {
@@ -115,7 +132,6 @@ func validateBatch(items []store.Iteration) string {
 		k := key{item.Run.Name, *item.Step}
 		prev, ok := steps[k]
 		if !ok {
-			// Most steps occur once. Borrow their maps until a split step needs a merge.
 			steps[k] = seen{metrics: item.Metrics}
 			continue
 		}
