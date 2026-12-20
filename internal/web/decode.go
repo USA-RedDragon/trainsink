@@ -81,7 +81,6 @@ func parse[T any](decoders *sync.Pool, data io.Reader) ([]T, error) {
 }
 
 func (s *server) decode(path string, data io.Reader) ([]store.Iteration, error) {
-	var items []store.Iteration
 	if path == artifactsPath {
 		rows, err := parse[struct {
 			Run  store.Run `json:"run"`
@@ -91,8 +90,10 @@ func (s *server) decode(path string, data io.Reader) ([]store.Iteration, error) 
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			items = append(items, store.Iteration{Run: row.Run, Step: row.Step, Artifact: &row.Artifact})
+		items := make([]store.Iteration, len(rows))
+		for i := range rows {
+			row := &rows[i]
+			items[i] = store.Iteration{Run: row.Run, Step: row.Step, Artifact: &row.Artifact}
 		}
 		return items, nil
 	}
@@ -105,8 +106,11 @@ func (s *server) decode(path string, data io.Reader) ([]store.Iteration, error) 
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			items = append(items, store.Iteration{Run: row.Run, Step: row.Step, Evals: []store.Eval{row.Eval}})
+		items := make([]store.Iteration, len(rows))
+		evals := make([]store.Eval, len(rows))
+		for i, row := range rows {
+			evals[i] = row.Eval
+			items[i] = store.Iteration{Run: row.Run, Step: row.Step, Evals: evals[i : i+1 : i+1]}
 		}
 		return items, nil
 	}
