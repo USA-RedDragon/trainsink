@@ -1,10 +1,9 @@
 {
   "run": {
     "name": "trial-1",
-    "lane": "policy"
+    "group": "baseline"
   },
   "step": 2048,
-  "opponent": "baseline",
-  "mode": "solo",
-  "score": 0.6
+  "name": "eval/holdout",
+  "value": 0.6
 }

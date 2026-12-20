@@ -6,8 +6,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func fixture(t *testing.T, name string) string {
@@ -19,7 +17,7 @@ func fixture(t *testing.T, name string) string {
 	return string(data)
 }
 
-func testExamples(t *testing.T, h http.Handler, db *pgxpool.Pool) {
+func testExamples(t *testing.T, h http.Handler, db *testDB) {
 	t.Helper()
 	var response struct {
 		Status int    `json:"status"`
@@ -36,7 +34,7 @@ func testExamples(t *testing.T, h http.Handler, db *pgxpool.Pool) {
 	for _, example := range []struct{ path, body string }{
 		{batchEndpoint, strings.TrimSuffix(body, "JSON\n")},
 		{batchEndpoint, fixture(t, "batch.json")},
-		{"/v1/evals", fixture(t, "evals.json")},
+		{evalsEndpoint, fixture(t, "evals.json")},
 		{"/v1/artifacts", fixture(t, "artifacts.json")},
 	} {
 		for range 2 {
@@ -46,8 +44,8 @@ func testExamples(t *testing.T, h http.Handler, db *pgxpool.Pool) {
 			}
 		}
 	}
-	check(t, db, `SELECT count(*) FROM points JOIN runs ON runs.id=run_id WHERE name='quickstart' AND value=0.25`, 1)
-	check(t, db, `SELECT count(*) FROM points JOIN runs ON runs.id=run_id WHERE name='trial-1'`, 2)
-	check(t, db, `SELECT count(*) FROM evals JOIN runs ON runs.id=run_id WHERE name='trial-1'`, 1)
-	check(t, db, `SELECT count(*) FROM artifacts JOIN runs ON runs.id=run_id WHERE name='trial-1'`, 1)
+	check(t, db, `SELECT count(*) FROM points JOIN runs ON runs.id=run_id WHERE runs.name='quickstart' AND group_name IS NULL AND value=0.25`, 1)
+	check(t, db, `SELECT count(*) FROM points JOIN runs ON runs.id=run_id WHERE runs.name='trial-1'`, 2)
+	check(t, db, `SELECT count(*) FROM evals JOIN runs ON runs.id=run_id WHERE runs.name='trial-1'`, 1)
+	check(t, db, `SELECT count(*) FROM artifacts JOIN runs ON runs.id=run_id WHERE runs.name='trial-1'`, 1)
 }

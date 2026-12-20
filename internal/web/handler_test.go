@@ -49,3 +49,33 @@ func TestHandlerStore(t *testing.T) {
 		t.Error("failed writes counted as committed")
 	}
 }
+
+func TestEvalValidation(t *testing.T) {
+	t.Parallel()
+	const prefix = `{"run":{"name":"sample"},"step":4,`
+	for _, path := range []string{batchEndpoint, evalsEndpoint} {
+		fake := &fakeStore{}
+		h := web.New(fake, []string{token})
+		submit := func(fields string) *httptest.ResponseRecorder {
+			if path == batchEndpoint {
+				fields = `"metrics":{"loss":0.25},"evals":[{` + fields + `}]`
+			}
+			return request(h, path, auth, prefix+fields+`}`)
+		}
+		for _, fields := range []string{
+			`"value":1`, `"name":" ","value":1`, `"name":"eval/holdout"`,
+			`"name":"eval/holdout","value":null`, `"name":"eval/holdout","value":1e999`,
+			`"name":"eval/holdout","value":1,"n":-1`, `"name":"eval/holdout","value":1,"n":2147483648`,
+			`"name":"eval/holdout","value":1,"n":1.5`, `"name":"eval/holdout","value":1,"details":[]`,
+		} {
+			if got := submit(fields); got.Code != http.StatusBadRequest || len(fake.writes) != 0 {
+				t.Fatalf("%s accepted %s: %v", path, fields, got)
+			}
+		}
+		for _, fields := range []string{`"name":"eval/holdout","value":0`, `"name":"eval/holdout","value":-1,"n":0`, `"name":"eval/holdout","value":2,"n":2147483647`} {
+			if got := submit(fields); got.Code != http.StatusOK {
+				t.Errorf("%s rejected %s: %d %s", path, fields, got.Code, got.Body)
+			}
+		}
+	}
+}

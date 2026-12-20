@@ -1,7 +1,7 @@
 {
   "run": {
     "name": "trial-1",
-    "lane": "policy",
+    "group": "baseline",
     "host": "example.com",
     "params": {
       "seed": 42
@@ -17,14 +17,13 @@
   },
   "evals": [
     {
-      "opponent": "baseline",
-      "mode": "solo",
-      "score": 0.6,
+      "name": "eval/holdout",
+      "value": 0.6,
       "lo": 0.4,
       "hi": 0.8,
-      "games": 10,
+      "n": 10,
       "details": {
-        "wins": 6
+        "accepted": 6
       }
     }
   ]

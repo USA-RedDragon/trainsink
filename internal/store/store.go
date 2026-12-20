@@ -17,7 +17,7 @@ import (
 // Run describes the metadata recorded on the first write.
 type Run struct {
 	Name   string                    `json:"name"`
-	Lane   string                    `json:"lane"`
+	Group  *string                   `json:"group"`
 	Host   *string                   `json:"host"`
 	Params map[string]jsontext.Value `json:"params"`
 	Tags   []string                  `json:"tags"`
@@ -46,14 +46,14 @@ func resolve(ctx context.Context, tx pgx.Tx, run Run) (int32, error) {
 		return 0, marshalErr
 	}
 	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE public.runs SET lane=$2, host=coalesce($3,host),
+		_, err = tx.Exec(ctx, `UPDATE public.runs SET group_name=coalesce($2,group_name), host=coalesce($3,host),
  params=params || $4::jsonb, tags=coalesce($5,tags)
- WHERE id=$1 AND (lane,host,params,tags) IS DISTINCT FROM
- ($2,coalesce($3,host),params || $4::jsonb,coalesce($5,tags))`, id, run.Lane, run.Host, params, run.Tags)
+ WHERE id=$1 AND (group_name,host,params,tags) IS DISTINCT FROM
+ (coalesce($2,group_name),coalesce($3,host),params || $4::jsonb,coalesce($5,tags))`, id, run.Group, run.Host, params, run.Tags)
 		return id, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO public.runs (name,lane,host,params,tags,started)
- VALUES ($1,$2,$3,$4,coalesce($5::text[], '{}'),now()) RETURNING id`, run.Name, run.Lane, run.Host, params, run.Tags).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO public.runs (name,group_name,host,params,tags,started)
+ VALUES ($1,$2,$3,$4,coalesce($5::text[], '{}'),now()) RETURNING id`, run.Name, run.Group, run.Host, params, run.Tags).Scan(&id)
 	return id, err
 }
 
@@ -93,6 +93,9 @@ func collect(items []Iteration) (map[string]Run, []string) {
 	for _, item := range items {
 		run := item.Run
 		if old, ok := runs[run.Name]; ok {
+			if run.Group == nil {
+				run.Group = old.Group
+			}
 			if run.Tags == nil {
 				run.Tags = old.Tags
 			}
@@ -190,15 +193,14 @@ func writeItem(ctx context.Context, tx pgx.Tx, id int32, item Iteration) (int64,
 	return tag.RowsAffected(), err
 }
 
-// Eval is one opponent and mode result.
+// Eval is a named result.
 type Eval struct {
-	Opponent string                    `json:"opponent"`
-	Mode     string                    `json:"mode"`
-	Score    *float64                  `json:"score"`
-	Lo       *float64                  `json:"lo"`
-	Hi       *float64                  `json:"hi"`
-	Games    *int32                    `json:"games"`
-	Details  map[string]jsontext.Value `json:"details"`
+	Name    string                    `json:"name"`
+	Value   *float64                  `json:"value"`
+	Lo      *float64                  `json:"lo"`
+	Hi      *float64                  `json:"hi"`
+	N       *int32                    `json:"n"`
+	Details map[string]jsontext.Value `json:"details"`
 }
 
 func writeEval(ctx context.Context, tx pgx.Tx, id int32, step int64, e Eval) error {
@@ -206,12 +208,12 @@ func writeEval(ctx context.Context, tx pgx.Tx, id int32, step int64, e Eval) err
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO public.evals (run_id,step,opponent,mode,score,lo,hi,games,details)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
- ON CONFLICT (run_id,step,opponent,mode) DO UPDATE SET
- (score,lo,hi,games,details)=(excluded.score,excluded.lo,excluded.hi,excluded.games,excluded.details)
- WHERE (evals.score,evals.lo,evals.hi,evals.games,evals.details) IS DISTINCT FROM
- (excluded.score,excluded.lo,excluded.hi,excluded.games,excluded.details)`, id, step, e.Opponent, e.Mode, e.Score, e.Lo, e.Hi, e.Games, details)
+	_, err = tx.Exec(ctx, `INSERT INTO public.evals (run_id,step,name,value,lo,hi,n,details)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8 )
+ ON CONFLICT (run_id,step,name) DO UPDATE SET
+ (value,lo,hi,n,details)=(excluded.value,excluded.lo,excluded.hi,excluded.n,excluded.details)
+ WHERE (evals.value,evals.lo,evals.hi,evals.n,evals.details) IS DISTINCT FROM
+ (excluded.value,excluded.lo,excluded.hi,excluded.n,excluded.details)`, id, step, e.Name, e.Value, e.Lo, e.Hi, e.N, details)
 	return err
 }
 

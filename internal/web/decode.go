@@ -16,8 +16,8 @@ var (
 )
 
 func validate(item store.Iteration) string {
-	if strings.TrimSpace(item.Run.Name) == "" || strings.TrimSpace(item.Run.Lane) == "" || item.Step == nil {
-		return "run.name, run.lane and integer step required"
+	if strings.TrimSpace(item.Run.Name) == "" || (item.Run.Group != nil && strings.TrimSpace(*item.Run.Group) == "") || item.Step == nil {
+		return "run.name and integer step required; group must not be blank"
 	}
 	if a := item.Artifact; a != nil {
 		if strings.TrimSpace(a.Kind) == "" || a.Bytes == nil || *a.Bytes < 0 {
@@ -36,8 +36,8 @@ func validate(item store.Iteration) string {
 		return "metrics or evals required"
 	}
 	for _, e := range item.Evals {
-		if strings.TrimSpace(e.Opponent) == "" || strings.TrimSpace(e.Mode) == "" || e.Score == nil || (e.Games != nil && *e.Games < 0) {
-			return "eval requires opponent, mode, finite score and nonnegative games if supplied"
+		if strings.TrimSpace(e.Name) == "" || e.Value == nil || (e.N != nil && *e.N < 0) {
+			return "eval requires name, finite value and nonnegative n if supplied"
 		}
 	}
 	for name, value := range item.Metrics {

@@ -1,7 +1,7 @@
 {
   "run": {
     "name": "trial-1",
-    "lane": "policy"
+    "group": "baseline"
   },
   "step": 2048,
   "kind": "checkpoint",

@@ -1,8 +1,10 @@
 # Writing to trainsink
 
+trainsink is a self-hosted backend for GigaLearn training runs. Any HTTP client can write metrics, evaluations and artifacts.
+
 ## HTTP contract
 
-Set `Content-Type: application/json` and send a bearer token in the `Authorization` header. Each POST accepts one object or a nonempty array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request. Each object needs a `run` with a nonblank `name` and `lane`, and an integer `step` that fits in a signed 64-bit value. Preserve the trainer's step without converting it to floating point.
+Set `Content-Type: application/json` and send a bearer token in the `Authorization` header. Each POST accepts one object or a nonempty array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request. Each object needs a `run` with a nonblank `name` and an optional nonblank `group`, and an integer `step` that fits in a signed 64-bit value. Preserve the trainer's step without converting it to floating point.
 
 POST <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docgen:const --> accepts metrics, evaluations, or both:
 
@@ -11,7 +13,7 @@ POST <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docge
 {
   "run": {
     "name": "trial-1",
-    "lane": "policy",
+    "group": "baseline",
     "host": "example.com",
     "params": {
       "seed": 42
@@ -27,14 +29,13 @@ POST <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docge
   },
   "evals": [
     {
-      "opponent": "baseline",
-      "mode": "solo",
-      "score": 0.6,
+      "name": "eval/holdout",
+      "value": 0.6,
       "lo": 0.4,
       "hi": 0.8,
-      "games": 10,
+      "n": 10,
       "details": {
-        "wins": 6
+        "accepted": 6
       }
     }
   ]
@@ -42,19 +43,18 @@ POST <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docge
 ```
 <!-- /docgen:code -->
 
-POST <!-- docgen:const pkg=internal/web name=evalsPath -->`/v1/evals`<!-- /docgen:const --> lets a separate evaluator submit a result. Only `opponent`, `mode` and `score` are required beyond `run` and `step`. Send the full result when correcting it. Omitted bounds and game count become null and omitted details become an empty object.
+POST <!-- docgen:const pkg=internal/web name=evalsPath -->`/v1/evals`<!-- /docgen:const --> lets a separate evaluator submit a result. Use the same fields inside a batch: a nonblank `name`, a finite `value`, optional interval bounds `lo` and `hi`, an optional nonnegative sample count `n` and a `details` object. Send the full result when correcting it. Omitted bounds and sample count become null and omitted details become an empty object.
 
 <!-- docgen:code file=internal/web/testdata/evals.json -->
 ```json
 {
   "run": {
     "name": "trial-1",
-    "lane": "policy"
+    "group": "baseline"
   },
   "step": 2048,
-  "opponent": "baseline",
-  "mode": "solo",
-  "score": 0.6
+  "name": "eval/holdout",
+  "value": 0.6
 }
 ```
 <!-- /docgen:code -->
@@ -74,7 +74,7 @@ Never give trainsink storage credentials. It neither receives file contents nor 
 {
   "run": {
     "name": "trial-1",
-    "lane": "policy"
+    "group": "baseline"
   },
   "step": 2048,
   "kind": "checkpoint",
@@ -98,11 +98,13 @@ All three endpoints return an empty body on success. This JSON fixture describes
 
 ## Delivery and storage
 
-Spool one immutable batch per iteration to local disk before sending. Drain it in order. A `200` means the whole request committed in a single PostgreSQL transaction. Only then remove it from the spool. After a timeout, lost response or `503`, retry with exponential backoff and jitter. A lost acknowledgment can mean a successful commit. Replaying the same data is safe. Do not replay stale values over later corrections.
+Spool one immutable batch per iteration to local disk before sending. Drain it in order. A `200` means the whole request committed in a single database transaction. Only then remove it from the spool. After a timeout, lost response or `503`, retry with exponential backoff and jitter. A lost acknowledgment can mean a successful commit. Replaying the same data is safe. Do not replay stale values over later corrections.
 
-The writer uses the [initial schema](migrations/001.sql), [last-point migration](migrations/002.sql) and [artifact URI migration](migrations/003.sql). The database role needs read and write access, sequence read and use and permission to lock `metrics`. Run names are global. Because the schema has no unique constraint on `runs.name`, all competing creators must take the same transaction advisory lock on `hashtextextended(name,0)`. Writers lock names in sorted order. The first write records `started`; later writes update `lane`, replace supplied `host` and `tags`, and merge supplied `params` by top-level key. Send `tags: []` to clear them. Do not put secrets in metadata.
+Apply the [database migrations](README.md#database) before starting the service. Upgrade with writers stopped and back up the database first. Migration 004 keeps existing groups and combines each old evaluation key into a slash-separated name. Resolve collisions before upgrading. The original key fields are retained in `details`.
 
-Metric names must be stable, not per-step labels. The smallint catalog has only 32,767 positive IDs. trainsink rechecks for missing names under a lock before inserting them. Writes update only changed rows on `(metric_id, run_id, step)`, `(run_id, step, opponent, mode)` and `(run_id, step, kind, uri)` respectively. Only new or changed points advance `runs.last_point_at`; a replay, evaluation or artifact does not signal training progress.
+Run names are global. One write sets `started`; later writes replace supplied `group`, `host` and `tags`, and merge `params` by top-level key. Omission preserves existing values. Send `tags: []` to clear them. Do not put secrets in metadata.
+
+Metric names must be stable, not per-step labels. The smallint catalog has only 32,767 positive IDs. trainsink rechecks for missing names under a lock before inserting them. Writes update only changed rows on `(metric_id, run_id, step)`, `(run_id, step, name)` and `(run_id, step, kind, uri)` respectively. Only new or changed points advance `runs.last_point_at`; a replay, evaluation or artifact does not signal training progress.
 
 ## Failures and monitoring
 
@@ -110,7 +112,7 @@ Metric names must be stable, not per-step labels. The smallint catalog has only 
 - `401`: check the bearer token. Every configured token can write all runs. Rotate by temporarily accepting both tokens. The server compares fixed-length digests in constant time.
 - `409`: the run name is ambiguous or too few metric IDs remain. Resolve the conflict before retrying.
 - `413`: split the request. Preserve the original keys and values.
-- `503`: check PostgreSQL connectivity, schema, permissions and catalog capacity. Keep unsent batches on disk.
+- `503`: check database connectivity, schema, permissions and catalog capacity. Keep unsent batches on disk.
 
 ### Timeouts
 
@@ -124,7 +126,7 @@ Metric names must be stable, not per-step labels. The smallint catalog has only 
 | Store transaction | <!-- docgen:const pkg=internal/web name=writeTimeout -->`20s`<!-- /docgen:const --> |
 | Graceful shutdown | <!-- docgen:const pkg=cmd name=shutdownTimeout -->`35s`<!-- /docgen:const --> |
 
-GET <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> checks the process. GET <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> queries the database and checks `runs.last_point_at`. GET <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> exposes:
+GET <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> checks the process. GET <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> checks migration 004, including `runs.last_point_at` and the named evaluation fields. GET <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> exposes:
 
 - <!-- docgen:const pkg=internal/web name=requestsMetric -->`trainsink_requests_total`<!-- /docgen:const -->: Ingestion requests by endpoint, status code and reason.
 - <!-- docgen:const pkg=internal/web name=pointsMetric -->`trainsink_points_total`<!-- /docgen:const -->: Committed point inserts and corrections.
