@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json/v2"
+	"maps"
 	"net/url"
 	"regexp"
 	"strings"
@@ -96,21 +97,38 @@ func decode(path string, data []byte) ([]store.Iteration, error) {
 }
 func validateBatch(items []store.Iteration) string {
 	type key struct {
-		run    string
-		step   int64
-		metric string
+		run  string
+		step int64
 	}
-	points := make(map[key]float64)
+	type seen struct {
+		metrics map[string]*float64
+		owned   bool
+	}
+	steps := make(map[key]seen)
 	for _, item := range items {
 		if message := validate(item); message != "" {
 			return message
 		}
+		if len(item.Metrics) == 0 {
+			continue
+		}
+		k := key{item.Run.Name, *item.Step}
+		prev, ok := steps[k]
+		if !ok {
+			// Most steps occur once. Borrow their maps until a split step needs a merge.
+			steps[k] = seen{metrics: item.Metrics}
+			continue
+		}
+		if !prev.owned {
+			prev.metrics = maps.Clone(prev.metrics)
+			prev.owned = true
+			steps[k] = prev
+		}
 		for name, value := range item.Metrics {
-			k := key{item.Run.Name, *item.Step, name}
-			if previous, ok := points[k]; ok && previous != *value {
+			if old, exists := prev.metrics[name]; exists && *old != *value {
 				return "conflicting values for the same run, step and metric"
 			}
-			points[k] = *value
+			prev.metrics[name] = value
 		}
 	}
 	return ""
