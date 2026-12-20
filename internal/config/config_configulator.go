@@ -30,9 +30,20 @@ type postgresOptionsShadow struct {
 	RequireTLS *bool   `json:"require-tls" toml:"require-tls" yaml:"require-tls"`
 }
 
+type mySQLOptionsShadow struct {
+	DSN        *string `json:"dsn"         toml:"dsn"         yaml:"dsn"`
+	RequireTLS *bool   `json:"require-tls" toml:"require-tls" yaml:"require-tls"`
+}
+
+type sQLiteOptionsShadow struct {
+	Path *string `json:"path" toml:"path" yaml:"path"`
+}
+
 type databaseShadow struct {
 	Driver          *string                `json:"driver"   toml:"driver"   yaml:"driver"`
 	PostgresOptions *postgresOptionsShadow `json:"postgres" toml:"postgres" yaml:"postgres"`
+	MySQLOptions    *mySQLOptionsShadow    `json:"mysql"    toml:"mysql"    yaml:"mysql"`
+	SQLiteOptions   *sQLiteOptionsShadow   `json:"sqlite"   toml:"sqlite"   yaml:"sqlite"`
 }
 
 type persistenceShadow struct {
@@ -52,7 +63,7 @@ func ConfigSchema() *configulator.Schema[Config] {
 		ApplyDefaults: configApplyDefaults,
 		ApplyEnv:      configApplyEnv,
 		DecodeFile:    configDecodeFile,
-		Required:      []string{"persistence.database.postgres.dsn", "tokens"},
+		Required:      []string{"tokens"},
 	}
 }
 
@@ -67,6 +78,8 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("persistence.database.driver", configulator.LayerDefault, "default tag")
 	cfg.Persistence.Database.PostgresOptions.RequireTLS = true
 	set("persistence.database.postgres.require-tls", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Database.MySQLOptions.RequireTLS = true
+	set("persistence.database.mysql.require-tls", configulator.LayerDefault, "default tag")
 	return nil
 }
 
@@ -110,6 +123,22 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 				if s.Persistence.Database.PostgresOptions.RequireTLS != nil {
 					cfg.Persistence.Database.PostgresOptions.RequireTLS = *s.Persistence.Database.PostgresOptions.RequireTLS
 					set("persistence.database.postgres.require-tls", configulator.LayerFile, file)
+				}
+			}
+			if s.Persistence.Database.MySQLOptions != nil {
+				if s.Persistence.Database.MySQLOptions.DSN != nil {
+					cfg.Persistence.Database.MySQLOptions.DSN = *s.Persistence.Database.MySQLOptions.DSN
+					set("persistence.database.mysql.dsn", configulator.LayerFile, file)
+				}
+				if s.Persistence.Database.MySQLOptions.RequireTLS != nil {
+					cfg.Persistence.Database.MySQLOptions.RequireTLS = *s.Persistence.Database.MySQLOptions.RequireTLS
+					set("persistence.database.mysql.require-tls", configulator.LayerFile, file)
+				}
+			}
+			if s.Persistence.Database.SQLiteOptions != nil {
+				if s.Persistence.Database.SQLiteOptions.Path != nil {
+					cfg.Persistence.Database.SQLiteOptions.Path = *s.Persistence.Database.SQLiteOptions.Path
+					set("persistence.database.sqlite.path", configulator.LayerFile, file)
 				}
 			}
 		}
@@ -164,6 +193,27 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Persistence.Database.PostgresOptions.RequireTLS = p
 		set("persistence.database.postgres.require-tls", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "mysql", "dsn"); ok {
+		cfg.Persistence.Database.MySQLOptions.DSN = v
+		set("persistence.database.mysql.dsn", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "mysql", "require-tls"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.database.mysql.require-tls",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Persistence.Database.MySQLOptions.RequireTLS = p
+		set("persistence.database.mysql.require-tls", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "database", "sqlite", "path"); ok {
+		cfg.Persistence.Database.SQLiteOptions.Path = v
+		set("persistence.database.sqlite.path", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "tokens"); ok {
 		lst := impl.SplitList(v, ec.ArraySeparator)
 		cfg.Tokens = lst
@@ -188,9 +238,12 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"persistence" + o.Separator + "database" + o.Separator + "driver",
 		"persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "dsn",
 		"persistence" + o.Separator + "database" + o.Separator + "postgres" + o.Separator + "require-tls",
+		"persistence" + o.Separator + "database" + o.Separator + "mysql" + o.Separator + "dsn",
+		"persistence" + o.Separator + "database" + o.Separator + "mysql" + o.Separator + "require-tls",
+		"persistence" + o.Separator + "database" + o.Separator + "sqlite" + o.Separator + "path",
 		"tokens",
 	}
-	shorts := []string{"", "", "p", "", "", "", ""}
+	shorts := []string{"", "", "p", "", "", "", "", "", "", ""}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
 			return &configulator.FlagConflictError{
@@ -217,10 +270,13 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level: debug, info, warn or error")
 	fs.String(names[1], "::", "Listen address without brackets")
 	fs.Uint16P(names[2], "p", 8080, "Listen port")
-	fs.String(names[3], "postgres", "Database driver (postgres)")
+	fs.String(names[3], "postgres", "Database driver (postgres, mysql or sqlite)")
 	fs.String(names[4], "", "PostgreSQL connection string")
 	fs.Bool(names[5], true, "Reject plaintext connections, including fallback hosts")
-	fs.StringSlice(names[6], nil, "Accepted bearer tokens (comma-separated in the environment)")
+	fs.String(names[6], "", "MySQL connection string")
+	fs.Bool(names[7], true, "Reject plaintext connections and fallback to plaintext")
+	fs.String(names[8], "", "SQLite database file path")
+	fs.StringSlice(names[9], nil, "Accepted bearer tokens (comma-separated in the environment)")
 	return nil
 }
 
@@ -296,6 +352,42 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Persistence.Database.PostgresOptions.RequireTLS = v
 		set("persistence.database.postgres.require-tls", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "database" + o.Separator + "mysql" + o.Separator + "dsn"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.database.mysql.dsn",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Database.MySQLOptions.DSN = v
+		set("persistence.database.mysql.dsn", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "database" + o.Separator + "mysql" + o.Separator + "require-tls"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.database.mysql.require-tls",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Database.MySQLOptions.RequireTLS = v
+		set("persistence.database.mysql.require-tls", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "database" + o.Separator + "sqlite" + o.Separator + "path"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.database.sqlite.path",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Database.SQLiteOptions.Path = v
+		set("persistence.database.sqlite.path", configulator.LayerCLI, "--"+n)
 	}
 	if n := "tokens"; fs.Changed(n) {
 		v, err := fs.GetStringSlice(n)
@@ -575,6 +667,44 @@ func (s *databaseShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 				}
 				s.PostgresOptions = &sub
 			}
+		case "mysql":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".mysql", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub mySQLOptionsShadow
+				if err := sub.decodeJSON(dec, path+".mysql"); err != nil {
+					return err
+				}
+				s.MySQLOptions = &sub
+			}
+		case "sqlite":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".sqlite", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub sQLiteOptionsShadow
+				if err := sub.decodeJSON(dec, path+".sqlite"); err != nil {
+					return err
+				}
+				s.SQLiteOptions = &sub
+			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
 				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
@@ -644,6 +774,100 @@ func (s *postgresOptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) e
 	}
 }
 
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *mySQLOptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "dsn":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.DSN = &str
+				default:
+					return configJSONError(path+".dsn", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".dsn",
+					Value: "(redacted)",
+				}
+			}
+		case "require-tls":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.RequireTLS = &b
+			default:
+				return configJSONError(path+".require-tls", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *sQLiteOptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "path":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Path = &str
+			default:
+				return configJSONError(path+".path", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // configJSONError returns a ParseError for the JSON token v at path.
 func configJSONError(path string, v jsontext.Token, err error) error {
 	return &configulator.ParseError{
@@ -664,6 +888,9 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "persistence.database.driver = %v\n", c.Persistence.Database.Driver)
 	b.WriteString("persistence.database.postgres.dsn = (redacted)\n")
 	fmt.Fprintf(&b, "persistence.database.postgres.require-tls = %v\n", c.Persistence.Database.PostgresOptions.RequireTLS)
+	b.WriteString("persistence.database.mysql.dsn = (redacted)\n")
+	fmt.Fprintf(&b, "persistence.database.mysql.require-tls = %v\n", c.Persistence.Database.MySQLOptions.RequireTLS)
+	fmt.Fprintf(&b, "persistence.database.sqlite.path = %v\n", c.Persistence.Database.SQLiteOptions.Path)
 	b.WriteString("tokens = (redacted)\n")
 	return b.String()
 }

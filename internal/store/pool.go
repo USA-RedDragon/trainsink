@@ -1,33 +1,48 @@
 package store
 
 import (
-	"context"
 	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/config"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/glebarez/sqlite"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
-// Postgres backs the service with the trainmetrics schema.
-type Postgres struct{ pool *pgxpool.Pool }
-
-// NewPostgres wraps an existing connection pool.
-func NewPostgres(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
-
-// Close releases all pool connections.
-func (p *Postgres) Close() { p.pool.Close() }
-
-// Ready verifies the connection and the required heartbeat column.
-func (p *Postgres) Ready(ctx context.Context) error {
-	_, err := p.pool.Exec(ctx, `SELECT last_point_at FROM public.runs LIMIT 0`)
-	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && pg.Code == "42703" {
-		return ErrSchema
+func openDatabase(c config.Database) (*gorm.DB, error) {
+	var dialect gorm.Dialector
+	var err error
+	switch c.Driver {
+	case config.DatabaseDriverPostgres:
+		dialect, err = postgresDialect(c.PostgresOptions)
+	case config.DatabaseDriverMySQL:
+		dialect, err = mysqlDialect(c.MySQLOptions)
+	case config.DatabaseDriverSQLite:
+		path, err := filepath.Abs(c.SQLiteOptions.Path)
+		if err != nil {
+			return nil, err
+		}
+		file := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+		dialect = sqlite.Open(file.String() + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate")
+	default:
+		return nil, fmt.Errorf("unknown database driver: %s", c.Driver)
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return gorm.Open(dialect, &gorm.Config{Logger: logger.Discard, DisableAutomaticPing: true})
 }
 
-func newPostgres(c config.PostgresOptions) (Store, error) {
+func postgresDialect(c config.PostgresOptions) (gorm.Dialector, error) {
 	cfg, err := pgxpool.ParseConfig(c.DSN)
 	if err != nil {
 		return nil, errors.New("invalid PostgreSQL configuration")
@@ -42,9 +57,28 @@ func newPostgres(c config.PostgresOptions) (Store, error) {
 			}
 		}
 	}
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	cfg.ConnConfig.RuntimeParams["search_path"] = "public"
+	pool := stdlib.OpenDB(*cfg.ConnConfig)
+	pool.SetMaxOpenConns(int(cfg.MaxConns))
+	pool.SetConnMaxIdleTime(cfg.MaxConnIdleTime)
+	pool.SetConnMaxLifetime(cfg.MaxConnLifetime)
+	return postgres.New(postgres.Config{Conn: pool}), nil
+}
+
+func mysqlDialect(c config.MySQLOptions) (gorm.Dialector, error) {
+	cfg, err := mysqlDriver.ParseDSN(c.DSN)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid MySQL configuration")
 	}
-	return NewPostgres(pool), nil
+	if c.RequireTLS && (cfg.TLS == nil || cfg.AllowFallbackToPlaintext) {
+		return nil, errors.New("database requires TLS: set tls=true and disable plaintext fallback")
+	}
+	cfg.ParseTime = true
+	cfg.Loc = time.UTC
+	cfg.ClientFoundRows = false
+	if cfg.Params == nil {
+		cfg.Params = make(map[string]string)
+	}
+	cfg.Params["time_zone"] = "'+00:00'"
+	return mysql.New(mysql.Config{DSNConfig: cfg, SkipInitializeWithVersion: true}), nil
 }

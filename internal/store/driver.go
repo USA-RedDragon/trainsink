@@ -2,9 +2,9 @@ package store
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/USA-RedDragon/trainsink/internal/config"
+	"github.com/USA-RedDragon/trainsink/internal/store/query"
 )
 
 // Store checks readiness and commits each batch as a unit.
@@ -16,10 +16,13 @@ type Store interface {
 
 // New opens the configured database driver.
 func New(cfg *config.Config) (Store, error) {
-	switch cfg.Persistence.Database.Driver {
-	case config.DatabaseDriverPostgres:
-		return newPostgres(cfg.Persistence.Database.PostgresOptions)
-	default:
-		return nil, fmt.Errorf("unknown database driver: %s", cfg.Persistence.Database.Driver)
+	db, err := openDatabase(cfg.Persistence.Database)
+	if err != nil {
+		return nil, err
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	return &database{q: query.Use(db), driver: cfg.Persistence.Database.Driver, pool: sqlDB}, nil
 }

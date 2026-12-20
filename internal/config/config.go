@@ -30,19 +30,35 @@ type Persistence struct {
 // DatabaseDriver names a supported database backend.
 type DatabaseDriver string
 
-// DatabaseDriverPostgres writes to PostgreSQL.
-const DatabaseDriverPostgres DatabaseDriver = "postgres"
+const (
+	DatabaseDriverPostgres DatabaseDriver = "postgres"
+	DatabaseDriverMySQL    DatabaseDriver = "mysql"
+	DatabaseDriverSQLite   DatabaseDriver = "sqlite"
+)
 
 // Database selects a driver and its options.
 type Database struct {
-	Driver          DatabaseDriver  `name:"driver" default:"postgres" description:"Database driver (postgres)"`
+	Driver          DatabaseDriver  `name:"driver" default:"postgres" description:"Database driver (postgres, mysql or sqlite)"`
 	PostgresOptions PostgresOptions `name:"postgres"`
+	MySQLOptions    MySQLOptions    `name:"mysql"`
+	SQLiteOptions   SQLiteOptions   `name:"sqlite"`
 }
 
 // PostgresOptions configures PostgreSQL access.
 type PostgresOptions struct {
-	DSN        string `name:"dsn" required:"true" secret:"true" description:"PostgreSQL connection string"`
+	DSN        string `name:"dsn" secret:"true" description:"PostgreSQL connection string"`
 	RequireTLS bool   `name:"require-tls" default:"true" description:"Reject plaintext connections, including fallback hosts"`
+}
+
+// MySQLOptions configures MySQL access.
+type MySQLOptions struct {
+	DSN        string `name:"dsn" secret:"true" description:"MySQL connection string"`
+	RequireTLS bool   `name:"require-tls" default:"true" description:"Reject plaintext connections and fallback to plaintext"`
+}
+
+// SQLiteOptions selects a local SQLite database file.
+type SQLiteOptions struct {
+	Path string `name:"path" description:"SQLite database file path"`
 }
 
 // Validate checks the effective settings.
@@ -52,11 +68,22 @@ func (c Config) Validate() error {
 	default:
 		return errors.New("invalid log level")
 	}
-	if c.Persistence.Database.Driver != DatabaseDriverPostgres {
+	db := c.Persistence.Database
+	switch db.Driver {
+	case DatabaseDriverPostgres:
+		if strings.TrimSpace(db.PostgresOptions.DSN) == "" {
+			return errors.New("empty PostgreSQL DSN")
+		}
+	case DatabaseDriverMySQL:
+		if strings.TrimSpace(db.MySQLOptions.DSN) == "" {
+			return errors.New("empty MySQL DSN")
+		}
+	case DatabaseDriverSQLite:
+		if strings.TrimSpace(db.SQLiteOptions.Path) == "" {
+			return errors.New("empty SQLite path")
+		}
+	default:
 		return errors.New("unknown database driver")
-	}
-	if strings.TrimSpace(c.Persistence.Database.PostgresOptions.DSN) == "" {
-		return errors.New("empty database DSN")
 	}
 	if len(c.Tokens) == 0 {
 		return errors.New("at least one bearer token required")

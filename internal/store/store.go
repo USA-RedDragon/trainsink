@@ -1,18 +1,27 @@
-// Package store writes iterations to the trainmetrics schema.
+// Package store writes training iterations in a single transaction.
 package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/USA-RedDragon/trainsink/internal/config"
+	"github.com/USA-RedDragon/trainsink/internal/store/model"
+	"github.com/USA-RedDragon/trainsink/internal/store/query"
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+//go:generate go run ./gen
 
 // Run describes the metadata recorded on the first write.
 type Run struct {
@@ -32,66 +41,38 @@ type Iteration struct {
 	Artifact *Artifact           `json:"-"`
 }
 
-func resolve(ctx context.Context, tx pgx.Tx, run Run) (int32, error) {
-	rows, err := tx.Query(ctx, `SELECT id FROM public.runs WHERE name=$1`, run.Name)
-	if err != nil {
-		return 0, err
-	}
-	id, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[int32])
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, err
-	}
-	params, marshalErr := json.Marshal(run.Params)
-	if marshalErr != nil {
-		return 0, marshalErr
-	}
-	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE public.runs SET group_name=coalesce($2,group_name), host=coalesce($3,host),
- params=params || $4::jsonb, tags=coalesce($5,tags)
- WHERE id=$1 AND (group_name,host,params,tags) IS DISTINCT FROM
- (coalesce($2,group_name),coalesce($3,host),params || $4::jsonb,coalesce($5,tags))`, id, run.Group, run.Host, params, run.Tags)
-		return id, err
-	}
-	err = tx.QueryRow(ctx, `INSERT INTO public.runs (name,group_name,host,params,tags,started)
- VALUES ($1,$2,$3,$4,coalesce($5::text[], '{}'),now()) RETURNING id`, run.Name, run.Group, run.Host, params, run.Tags).Scan(&id)
-	return id, err
+// Eval is a named result.
+type Eval struct {
+	Name    string                    `json:"name"`
+	Value   *float64                  `json:"value"`
+	Lo      *float64                  `json:"lo"`
+	Hi      *float64                  `json:"hi"`
+	N       *int32                    `json:"n"`
+	Details map[string]jsontext.Value `json:"details"`
+}
+
+// Artifact references an object already uploaded by a trainer.
+type Artifact struct {
+	Kind   string                    `json:"kind"`
+	URI    string                    `json:"uri"`
+	SHA256 string                    `json:"sha256"`
+	Bytes  *int64                    `json:"bytes"`
+	Meta   map[string]jsontext.Value `json:"meta"`
 }
 
 var (
-	ErrSchema       = errors.New("missing runs.last_point_at: apply migrations/002.sql")
+	ErrSchema       = errors.New("missing or outdated schema (runs.last_point_at and version 4 required)")
 	ErrCatalogFull  = errors.New("metric catalog full")
 	ErrAmbiguousRun = errors.New("ambiguous run name")
 	ErrInvalidValue = errors.New("invalid value")
 )
-
-func register(ctx context.Context, tx pgx.Tx, names []string) error {
-	const missing = `SELECT n FROM unnest($1::text[]) AS names(n)
- WHERE NOT EXISTS (SELECT FROM public.metrics WHERE name=n)`
-	var needed bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (`+missing+`)`, names).Scan(&needed); err != nil || !needed {
-		return err
-	}
-	// Recheck under the lock: even a conflicting INSERT consumes a smallint ID.
-	if _, err := tx.Exec(ctx, `LOCK TABLE public.metrics IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		return err
-	}
-	var fits bool
-	if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM (`+missing+`) AS pending)
- <= 32767 - last_value + CASE WHEN is_called THEN 0 ELSE 1 END FROM public.metrics_id_seq`, names).Scan(&fits); err != nil {
-		return err
-	}
-	if !fits {
-		return ErrCatalogFull
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO public.metrics(name) `+missing, names)
-	return err
-}
 
 func collect(items []Iteration) (map[string]Run, []string) {
 	runs := make(map[string]Run)
 	metrics := make(map[string]struct{})
 	for _, item := range items {
 		run := item.Run
+		run.Params = maps.Clone(run.Params)
 		if old, ok := runs[run.Name]; ok {
 			if run.Group == nil {
 				run.Group = old.Group
@@ -115,32 +96,70 @@ func collect(items []Iteration) (map[string]Run, []string) {
 	return runs, slices.Collect(maps.Keys(metrics))
 }
 
-// Write returns the number of new or changed points after commit.
-func (p *Postgres) Write(ctx context.Context, items []Iteration) (int64, error) {
-	runs, names := collect(items)
-	var count int64
-	err := pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		ids := make(map[string]int32, len(runs))
-		// runs.name has no unique constraint. All writers lock names in the same order.
-		for _, name := range slices.Sorted(maps.Keys(runs)) {
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, name); err != nil {
-				return err
-			}
-			id, err := resolve(ctx, tx, runs[name])
-			if err != nil {
-				return err
-			}
-			ids[name] = id
+type database struct {
+	q      *query.Query
+	pool   *sql.DB
+	driver config.DatabaseDriver
+}
+
+func (d *database) Close() { _ = d.pool.Close() }
+
+func (d *database) Ready(ctx context.Context) error {
+	err := d.checkSchema(ctx)
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && (pg.Code == "42P01" || pg.Code == "42703") {
+		return ErrSchema
+	}
+	if my, ok := errors.AsType[*mysql.MySQLError](err); ok && (my.Number == 1146 || my.Number == 1054) {
+		return ErrSchema
+	}
+	if err != nil && d.driver == config.DatabaseDriverSQLite && (strings.Contains(err.Error(), "no such table") || strings.Contains(err.Error(), "no such column")) {
+		return ErrSchema
+	}
+	return err
+}
+
+func (d *database) checkSchema(ctx context.Context) error {
+	q := d.q
+	if _, err := q.Run.WithContext(ctx).Select(q.Run.LastPointAt, q.Run.GroupName).Limit(0).Find(); err != nil {
+		return err
+	}
+	if _, err := q.Eval.WithContext(ctx).Select(q.Eval.Name, q.Eval.Value, q.Eval.N).Limit(0).Find(); err != nil {
+		return err
+	}
+	if d.driver == config.DatabaseDriverPostgres {
+		ok, err := q.Run.WithContext(ctx).CurrentSchema()
+		if err == nil && !ok {
+			return ErrSchema
 		}
-		if len(names) > 0 {
-			if err := register(ctx, tx, names); err != nil {
-				return err
-			}
+		return err
+	}
+	return checkVersion(q.SchemaVersion.WithContext(ctx).Where(q.SchemaVersion.ID.Eq(1)))
+}
+
+func checkVersion(v query.ISchemaVersionDo) error {
+	row, err := v.Take()
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row.Version != 4) {
+		return ErrSchema
+	}
+	return err
+}
+
+func (d *database) Write(ctx context.Context, items []Iteration) (int64, error) {
+	var count int64
+	err := d.q.Transaction(func(tx *query.Query) error {
+		runs, names := collect(items)
+		ids, err := d.resolveRuns(ctx, tx, runs)
+		if err != nil {
+			return err
+		}
+		catalog, err := d.register(ctx, tx, names)
+		if err != nil {
+			return err
 		}
 		changed := make(map[int32]bool)
 		for _, item := range items {
 			id := ids[item.Run.Name]
-			n, err := writeItem(ctx, tx, id, item)
+			n, err := writeItem(ctx, tx, id, catalog, item)
 			if err != nil {
 				return err
 			}
@@ -150,15 +169,16 @@ func (p *Postgres) Write(ctx context.Context, items []Iteration) (int64, error) 
 			}
 		}
 		if len(changed) > 0 {
-			_, err := tx.Exec(ctx, `UPDATE public.runs SET last_point_at=greatest(last_point_at,now()) WHERE id=ANY($1::int[])`, slices.Collect(maps.Keys(changed)))
-			return err
+			now := time.Now().UTC()
+			r := tx.Run
+			_, err = r.WithContext(ctx).Where(r.ID.In(slices.Collect(maps.Keys(changed))...)).Where(r.WithContext(ctx).Where(r.LastPointAt.IsNull()).Or(r.LastPointAt.Lt(now))).Update(r.LastPointAt, now)
 		}
-		return nil
+		return err
 	})
-	if errors.Is(err, pgx.ErrTooManyRows) {
-		return 0, ErrAmbiguousRun
-	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && strings.HasPrefix(pg.Code, "22") {
+		return 0, ErrInvalidValue
+	}
+	if my, ok := errors.AsType[*mysql.MySQLError](err); ok && my.Number == 1406 {
 		return 0, ErrInvalidValue
 	}
 	if err != nil {
@@ -167,75 +187,69 @@ func (p *Postgres) Write(ctx context.Context, items []Iteration) (int64, error) 
 	return count, nil
 }
 
-func writeItem(ctx context.Context, tx pgx.Tx, id int32, item Iteration) (int64, error) {
-	if item.Artifact != nil {
-		return 0, writeArtifact(ctx, tx, id, *item.Step, item.Artifact)
+func (d *database) resolveRuns(ctx context.Context, tx *query.Query, runs map[string]Run) (map[string]int32, error) {
+	if d.driver == config.DatabaseDriverMySQL {
+		v := tx.SchemaVersion
+		if err := checkVersion(v.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where(v.ID.Eq(1))); err != nil {
+			return nil, err
+		}
 	}
-	for _, e := range item.Evals {
-		if err := writeEval(ctx, tx, id, *item.Step, e); err != nil {
+	ids := make(map[string]int32, len(runs))
+	for _, name := range slices.Sorted(maps.Keys(runs)) {
+		if d.driver == config.DatabaseDriverPostgres {
+			if err := tx.Run.WithContext(ctx).LockName(name); err != nil {
+				return nil, err
+			}
+		}
+		id, err := resolve(ctx, tx, runs[name])
+		if err != nil {
+			return nil, err
+		}
+		ids[name] = id
+	}
+	return ids, nil
+}
+
+func resolve(ctx context.Context, tx *query.Query, in Run) (int32, error) {
+	r := tx.Run
+	rows, err := r.WithContext(ctx).Where(r.Name.Eq(in.Name)).Limit(2).Find()
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) > 1 {
+		return 0, ErrAmbiguousRun
+	}
+	if len(rows) == 0 {
+		now := time.Now().UTC()
+		params, err := json.Marshal(in.Params)
+		if err != nil {
+			return 0, err
+		}
+		row := model.Run{Name: in.Name, Host: in.Host, GroupName: in.Group, Started: &now, Params: params, Tags: append(model.Tags{}, in.Tags...)}
+		err = r.WithContext(ctx).Create(&row)
+		return row.ID, err
+	}
+	row := rows[0]
+	if in.Group != nil {
+		row.GroupName = in.Group
+	}
+	if in.Host != nil {
+		row.Host = in.Host
+	}
+	if in.Tags != nil {
+		row.Tags = in.Tags
+	}
+	if len(in.Params) > 0 {
+		var params map[string]jsontext.Value
+		if err = json.Unmarshal(row.Params, &params); err != nil {
+			return 0, err
+		}
+		maps.Copy(params, in.Params)
+		row.Params, err = json.Marshal(params)
+		if err != nil {
 			return 0, err
 		}
 	}
-	if len(item.Metrics) == 0 {
-		return 0, nil
-	}
-	names := make([]string, 0, len(item.Metrics))
-	values := make([]float64, 0, len(item.Metrics))
-	for name, value := range item.Metrics {
-		names = append(names, name)
-		values = append(values, *value)
-	}
-	tag, err := tx.Exec(ctx, `INSERT INTO public.points (run_id,metric_id,step,value)
- SELECT $1,m.id,$2,p.value FROM unnest($3::text[],$4::float8[]) p(name,value)
- JOIN public.metrics m USING (name)
- ON CONFLICT (metric_id,run_id,step) DO UPDATE SET value=excluded.value
- WHERE points.value IS DISTINCT FROM excluded.value`, id, *item.Step, names, values)
-	return tag.RowsAffected(), err
-}
-
-// Eval is a named result.
-type Eval struct {
-	Name    string                    `json:"name"`
-	Value   *float64                  `json:"value"`
-	Lo      *float64                  `json:"lo"`
-	Hi      *float64                  `json:"hi"`
-	N       *int32                    `json:"n"`
-	Details map[string]jsontext.Value `json:"details"`
-}
-
-func writeEval(ctx context.Context, tx pgx.Tx, id int32, step int64, e Eval) error {
-	details, err := json.Marshal(e.Details)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO public.evals (run_id,step,name,value,lo,hi,n,details)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8 )
- ON CONFLICT (run_id,step,name) DO UPDATE SET
- (value,lo,hi,n,details)=(excluded.value,excluded.lo,excluded.hi,excluded.n,excluded.details)
- WHERE (evals.value,evals.lo,evals.hi,evals.n,evals.details) IS DISTINCT FROM
- (excluded.value,excluded.lo,excluded.hi,excluded.n,excluded.details)`, id, step, e.Name, e.Value, e.Lo, e.Hi, e.N, details)
-	return err
-}
-
-// Artifact references an object already uploaded by a trainer.
-type Artifact struct {
-	Kind   string                    `json:"kind"`
-	URI    string                    `json:"uri"`
-	SHA256 string                    `json:"sha256"`
-	Bytes  *int64                    `json:"bytes"`
-	Meta   map[string]jsontext.Value `json:"meta"`
-}
-
-func writeArtifact(ctx context.Context, tx pgx.Tx, id int32, step int64, a *Artifact) error {
-	meta, err := json.Marshal(a.Meta)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO public.artifacts (run_id,step,kind,uri,sha256,bytes,meta)
- VALUES ($1,$2,$3,$4,$5,$6,$7)
- ON CONFLICT (run_id,step,kind,uri) DO UPDATE SET
- (sha256,bytes,meta)=(excluded.sha256,excluded.bytes,excluded.meta)
- WHERE (artifacts.sha256,artifacts.bytes,artifacts.meta) IS DISTINCT FROM
- (excluded.sha256,excluded.bytes,excluded.meta)`, id, step, a.Kind, a.URI, a.SHA256, a.Bytes, meta)
-	return err
+	_, err = r.WithContext(ctx).Where(r.ID.Eq(row.ID)).Select(r.GroupName, r.Host, r.Params, r.Tags).Updates(row)
+	return row.ID, err
 }

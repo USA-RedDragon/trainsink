@@ -11,8 +11,7 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 	env := map[string]string{"TRAINSINK_TOKENS": "first,second", "TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN": "postgres://example.com/db?sslmode=require"}
-	loader := configulator.New(config.ConfigSchema()).WithEnvironmentVariables(&configulator.EnvironmentVariableOptions{Prefix: "TRAINSINK_", Separator: "_"}).WithEnviron(func(key string) (string, bool) { val, ok := env[key]; return val, ok })
-	cfg, err := loader.Load()
+	cfg, err := load(env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,5 +41,34 @@ func TestConfig(t *testing.T) {
 	cfg.Persistence.Database.PostgresOptions.DSN = " "
 	if cfg.Validate() == nil {
 		t.Error("accepted blank DSN")
+	}
+}
+
+func load(env map[string]string) (*config.Config, error) {
+	return configulator.New(config.ConfigSchema()).WithEnvironmentVariables(&configulator.EnvironmentVariableOptions{Prefix: "TRAINSINK_", Separator: "_"}).WithEnviron(func(key string) (string, bool) { val, ok := env[key]; return val, ok }).Load()
+}
+
+func TestDatabaseDrivers(t *testing.T) {
+	t.Parallel()
+	for driver, key := range map[string]string{"mysql": "MYSQL_DSN", "sqlite": "SQLITE_PATH", "postgres": "POSTGRES_DSN"} {
+		env := map[string]string{"TRAINSINK_TOKENS": "test", "TRAINSINK_PERSISTENCE_DATABASE_DRIVER": driver, "TRAINSINK_PERSISTENCE_DATABASE_" + key: " "}
+		if _, err := load(env); err == nil {
+			t.Errorf("accepted blank %s", key)
+		}
+		env["TRAINSINK_PERSISTENCE_DATABASE_"+key] = "example.com"
+		cfg, err := load(env)
+		if err != nil {
+			t.Errorf("%s: %v", driver, err)
+			continue
+		}
+		if string(cfg.Persistence.Database.Driver) != driver {
+			t.Errorf("wrong driver for %s", driver)
+		}
+		if driver == "mysql" && !cfg.Persistence.Database.MySQLOptions.RequireTLS {
+			t.Error("MySQL TLS not required by default")
+		}
+		if driver != "sqlite" && strings.Contains(cfg.PrintConfig(), "example.com") {
+			t.Error("database DSN visible")
+		}
 	}
 }

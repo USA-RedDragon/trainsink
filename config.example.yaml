@@ -8,12 +8,20 @@ http:
   port: 8080
 persistence:
   database:
-    # Database driver (postgres)
+    # Database driver (postgres, mysql or sqlite)
     driver: "postgres"
     postgres:
       # PostgreSQL connection string
       # dsn: "(secret)"
       # Reject plaintext connections, including fallback hosts
       require-tls: true
+    mysql:
+      # MySQL connection string
+      # dsn: "(secret)"
+      # Reject plaintext connections and fallback to plaintext
+      require-tls: true
+    sqlite:
+      # SQLite database file path
+      # path: ""
 # Accepted bearer tokens (comma-separated in the environment)
 # tokens: "(secret)"

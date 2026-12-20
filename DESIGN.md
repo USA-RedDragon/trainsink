@@ -106,6 +106,14 @@ Run names are global. One write sets `started`; later writes replace supplied `g
 
 Metric names must be stable, not per-step labels. The smallint catalog has only 32,767 positive IDs. trainsink rechecks for missing names under a lock before inserting them. Writes update only changed rows on `(metric_id, run_id, step)`, `(run_id, step, name)` and `(run_id, step, kind, uri)` respectively. Only new or changed points advance `runs.last_point_at`; a replay, evaluation or artifact does not signal training progress.
 
+### Database transactions
+
+The generated GORM Gen query package is built from Go structs, not a live database. Run `go generate ./...` after editing the models or SQL interfaces. Each request uses one transaction. PostgreSQL locks run names in sorted order. MySQL locks the singleton schema version row before reading data. SQLite uses an immediate transaction. The lock protects run creation and point comparisons. Comparing point values before the upsert counts each change once even when a driver reports two affected rows for an update.
+
+Only PostgreSQL needs dynamic SQL in the generated interfaces: `LockName` takes the existing hashed run lock, `LockCatalog` serializes new metric registration, `SequenceFloor` reads the legacy identity high-water mark, `SyncSequence` calls the transactional restart helper, and `CurrentSchema` verifies the URI constraint and migration helper. The store assigns explicit metric IDs after rechecking missing names. Restarting the sequence transactionally preserves the next ID even after a rollback. Grant the writer table read and write access, sequence read and use, and permission to execute the helper. Do not mix old and new writers.
+
+MySQL uses byte-exact indexed keys. Limits in bytes are 2,048 for run and metric names, 2,049 for evaluation names, 512 for artifact kinds and 2,500 for URIs.
+
 ## Failures and monitoring
 
 - `400`: fix the payload. Conflicting values for the same point in one request, unknown fields, duplicate JSON names, null metric values, NaN, infinity and numeric overflow are rejected, not skipped. Count nonfinite samples on the trainer and send the count as an ordinary metric.
