@@ -21,10 +21,16 @@ Send `Content-Type: application/json` and `Authorization: Bearer <token>` over H
 {"run":{"name":"trial-1","lane":"policy"},"step":2048,"opponent":"baseline","mode":"solo","score":0.6}
 ```
 
-`POST /v1/artifacts` registers metadata only. Upload the checkpoint or export directly to S3 first, verify the upload, then register its durable URI, lowercase SHA-256 digest and nonnegative byte count. Never send credentials, signed URLs or file contents. The server does not fetch or verify the object. `meta` defaults to an empty object.
+`POST /v1/artifacts` registers metadata only. The trainer owns the storage credentials and the upload:
+
+1. Compute the file's byte count and SHA-256 digest. Upload it to an immutable key with credentials scoped to read and write that location.
+2. Read the object back from storage. Count the bytes and compute SHA-256 over the downloaded stream. Compare both with the local file. If either differs, stop and do not register the object.
+3. Spool and POST the verified metadata. Use a durable URI, not a signed download link. `sha256` is lowercase hexadecimal, `bytes` is nonnegative and `meta` defaults to an empty object. If registration fails, retry the metadata request without uploading the file again.
+
+Never give trainsink storage credentials. It neither receives file contents nor fetches objects.
 
 ```json
-{"run":{"name":"trial-1","lane":"policy"},"step":2048,"kind":"checkpoint","uri":"s3://example.com/trial-1/2048.bin","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","bytes":1024,"meta":{"format":"bin"}}
+{"run":{"name":"trial-1","lane":"policy"},"step":2048,"kind":"checkpoint","uri":"s3://training-artifacts/trial-1/2048.bin","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","bytes":1024,"meta":{"format":"bin"}}
 ```
 
 ## Delivery and storage
