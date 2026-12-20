@@ -8,3 +8,7 @@ repos:
         args: [-dir, internal/config, -type, Config, -markdown-file, README.md, -env-prefix, TRAINSINK_]
       - id: configulator-sample
         args: [-dir, internal/config, -type, Config, -sample-file, config.example.yaml]
+  - repo: https://github.com/USA-RedDragon/docgen
+    rev: v0.2.9
+    hooks:
+      - id: docgen-check

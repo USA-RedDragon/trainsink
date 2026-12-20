@@ -1,0 +1,4 @@
+docs: .
+jobs: 2
+vars:
+  docgen: v0.2.9

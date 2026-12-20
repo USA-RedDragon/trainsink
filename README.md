@@ -1,18 +1,79 @@
 # trainsink
 
-[![coverage](.github/badges/coverage.svg)](.github/workflows/test.yaml)
+trainsink collects training metrics, evaluation results and artifact metadata over HTTP and writes them to PostgreSQL.
 
-trainsink receives training metrics, evaluations and artifact metadata over HTTP and writes them to PostgreSQL for Grafana. It does not store model files.
+## Quick start
 
-Apply [the schema](migrations/001.sql) to a PostgreSQL database, then apply [migration 002](migrations/002.sql) and [migration 003](migrations/003.sql) in order as the owner. Skip the initial schema if the tables already exist. The service never runs migrations.
+Set your PostgreSQL connection string and generate a bearer token:
 
-Build with `go build .`. The `persistence.database.driver` setting defaults to `postgres`, the only driver currently implemented. Supply `TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN` and `TRAINSINK_TOKENS` through a secret manager, then start `./trainsink`. Use `sslmode=verify-full` and point `sslrootcert` at the mounted database CA. The scratch image has no system CA bundle. Terminate HTTPS at a trusted reverse proxy and restrict access to probes and metrics.
+```sh
+export TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN='postgres://writer:password@db.example.com/experiments?sslmode=require'
+export TRAINSINK_TOKENS="$(openssl rand -hex 32)"
+```
 
-See [DESIGN.md](DESIGN.md) for requests, retries and operational details.
+[Apply the migrations](#database) from the repository root, then start trainsink:
+
+```sh
+docker run --rm -d --name trainsink -p 127.0.0.1:8080:8080 \
+  -e TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN \
+  -e TRAINSINK_TOKENS \
+  ghcr.io/usa-reddragon/trainsink:beta
+```
+
+Send a training step from the same shell:
+
+<!-- docgen:code file=internal/web/testdata/quickstart.sh -->
+```sh
+curl -i http://localhost:8080/v1/batch \
+  -H "Authorization: Bearer ${TRAINSINK_TOKENS}" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{"run":{"name":"quickstart","lane":"demo"},"step":1,"metrics":{"loss":0.25}}
+JSON
+```
+<!-- /docgen:code -->
+
+Expect `200 OK` with an empty body. Repeating the request does not duplicate the point.
+
+## API
+
+Every POST requires a bearer token. Send one JSON object or an array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request.
+
+| Method | Path | Input or purpose | Status |
+| --- | --- | --- | --- |
+| POST | <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docgen:const --> | Run, step, metrics and optional evaluations | 200, 400, 401, 409, 413, 503 |
+| POST | <!-- docgen:const pkg=internal/web name=evalsPath -->`/v1/evals`<!-- /docgen:const --> | Run, step, opponent, mode and score | 200, 400, 401, 409, 413, 503 |
+| POST | <!-- docgen:const pkg=internal/web name=artifactsPath -->`/v1/artifacts`<!-- /docgen:const --> | Run, step, kind, URI, SHA-256 and bytes | 200, 400, 401, 409, 413, 503 |
+| GET | <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> | Process health | 200 |
+| GET | <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> | Database readiness | 200, 503 |
+| GET | <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> | Prometheus metrics | 200, 500 |
+
+See [request examples, retries and errors](DESIGN.md).
+
+### HTTP
+
+- trainsink serves plain HTTP. Terminate HTTPS upstream for remote access.
+- The three GET endpoints do not require a token.
+
+## Database
+
+- Choose a PostgreSQL database and an owner role. The DSN sets both names. `experiments` and `writer` are examples.
+- As the owner, apply `migrations/*.sql` in order. trainsink does not run migrations.
+
+```sh
+for migration in migrations/*.sql; do
+  psql "$TRAINSINK_PERSISTENCE_DATABASE_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -f "$migration" || break
+done
+```
+
+### TLS to PostgreSQL
+
+- TLS is required by default. `sslmode=require` encrypts the connection.
+- To verify the server, mount a CA certificate at `/ca.pem` and use `sslmode=verify-full&sslrootcert=/ca.pem` in the DSN.
 
 ## Configuration
 
-Defaults are overridden by `config.yaml` (or `-c path.yaml`), then environment variables, then flags. See [the generated example](config.example.yaml). Do not put credentials on the command line.
+Settings override defaults in this order: [YAML file](config.example.yaml), environment, command-line flags.
 
 <!-- configulator:begin -->
 
@@ -28,6 +89,43 @@ Defaults are overridden by `config.yaml` (or `-c path.yaml`), then environment v
 
 <!-- configulator:end -->
 
+<details>
+<summary>Command-line usage</summary>
+
+<!-- docgen:usage cmd=. -->
+```text
+Usage:
+  trainsink [flags]
+
+Flags:
+  -c, --config string                                            config file (default "config.yaml")
+  -h, --help[=true|false]                                        help for trainsink
+      --http.bind string                                         Listen address without brackets (default "::")
+  -p, --http.port uint16                                         Listen port (default 8080)
+      --log-level string                                         Logging level: debug, info, warn or error (default "info")
+      --persistence.database.driver string                       Database driver (postgres) (default "postgres")
+      --persistence.database.postgres.dsn string                 PostgreSQL connection string
+      --persistence.database.postgres.require-tls[=true|false]   Reject plaintext connections, including fallback hosts (default true)
+      --tokens strings                                           Accepted bearer tokens (comma-separated in the environment)
+  -v, --version[=true|false]                                     version for trainsink
+```
+<!-- /docgen:usage -->
+
+</details>
+
 ## Development
 
-Run `go generate ./...` after changing the config struct. Run `pre-commit run --all-files` to regenerate the configuration table and sample. Run `go test -race ./...` for unit tests and `scripts/test-postgres.sh` for integration tests with a disposable PostgreSQL instance. Run the script as a non-root user with PostgreSQL tools on the path.
+[![coverage](.github/badges/coverage.svg)](.github/workflows/test.yaml)
+
+- Build with Go <!-- docgen:gomod field=go -->`1.27.2`<!-- /docgen:gomod -->: `go build .`.
+- Run `go test -race ./...` for unit tests.
+- Run `scripts/test-postgres.sh` as a non-root user with PostgreSQL tools installed. It creates a disposable database and replays the examples.
+- After config changes, run `go generate ./...`. The configulator hooks update the table and sample.
+- Regenerate marked documentation from source, then run `pre-commit run --all-files`. Do not edit generated sections by hand.
+
+<!-- docgen:text text="go run github.com/USA-RedDragon/docgen@{docgen} update\ngo run github.com/USA-RedDragon/docgen@{docgen} check -diff" code=sh -->
+```sh
+go run github.com/USA-RedDragon/docgen@v0.2.9 update
+go run github.com/USA-RedDragon/docgen@v0.2.9 check -diff
+```
+<!-- /docgen:text -->

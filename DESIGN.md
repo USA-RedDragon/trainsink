@@ -2,26 +2,64 @@
 
 ## HTTP contract
 
-Send `Content-Type: application/json` and `Authorization: Bearer <token>` over HTTPS. Each POST accepts one object or a nonempty array of objects, up to 8 MiB per request. Each object needs a `run` with a nonblank `name` and `lane`, and an integer `step` that fits in a signed 64-bit value. Preserve the trainer's step without converting it to floating point.
+Set `Content-Type: application/json` and send a bearer token in the `Authorization` header. Each POST accepts one object or a nonempty array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request. Each object needs a `run` with a nonblank `name` and `lane`, and an integer `step` that fits in a signed 64-bit value. Preserve the trainer's step without converting it to floating point.
 
-`POST /v1/batch` accepts metrics, evaluations, or both:
+POST <!-- docgen:const pkg=internal/web name=batchPath -->`/v1/batch`<!-- /docgen:const --> accepts metrics, evaluations, or both:
 
+<!-- docgen:code file=internal/web/testdata/batch.json -->
 ```json
 {
-  "run": {"name": "trial-1", "lane": "policy", "host": "example.com", "params": {"seed": 42}, "tags": ["baseline"]},
+  "run": {
+    "name": "trial-1",
+    "lane": "policy",
+    "host": "example.com",
+    "params": {
+      "seed": 42
+    },
+    "tags": [
+      "baseline"
+    ]
+  },
   "step": 2048,
-  "metrics": {"loss": 0.32, "samples_per_second": 5000},
-  "evals": [{"opponent": "baseline", "mode": "solo", "score": 0.6, "lo": 0.4, "hi": 0.8, "games": 10, "details": {"wins": 6}}]
+  "metrics": {
+    "loss": 0.32,
+    "samples_per_second": 5000
+  },
+  "evals": [
+    {
+      "opponent": "baseline",
+      "mode": "solo",
+      "score": 0.6,
+      "lo": 0.4,
+      "hi": 0.8,
+      "games": 10,
+      "details": {
+        "wins": 6
+      }
+    }
+  ]
 }
 ```
+<!-- /docgen:code -->
 
-`POST /v1/evals` lets a separate evaluator submit a result. Only `opponent`, `mode` and `score` are required beyond `run` and `step`. Send the full result when correcting it. Omitted bounds and game count become null and omitted details become an empty object.
+POST <!-- docgen:const pkg=internal/web name=evalsPath -->`/v1/evals`<!-- /docgen:const --> lets a separate evaluator submit a result. Only `opponent`, `mode` and `score` are required beyond `run` and `step`. Send the full result when correcting it. Omitted bounds and game count become null and omitted details become an empty object.
 
+<!-- docgen:code file=internal/web/testdata/evals.json -->
 ```json
-{"run":{"name":"trial-1","lane":"policy"},"step":2048,"opponent":"baseline","mode":"solo","score":0.6}
+{
+  "run": {
+    "name": "trial-1",
+    "lane": "policy"
+  },
+  "step": 2048,
+  "opponent": "baseline",
+  "mode": "solo",
+  "score": 0.6
+}
 ```
+<!-- /docgen:code -->
 
-`POST /v1/artifacts` registers metadata only. The trainer owns the storage credentials and the upload:
+POST <!-- docgen:const pkg=internal/web name=artifactsPath -->`/v1/artifacts`<!-- /docgen:const --> registers metadata only. The trainer owns the storage credentials and the upload:
 
 1. Compute the file's byte count and SHA-256 digest. Upload it to an immutable key with credentials scoped to read and write that location.
 2. Read the object back from storage. Count the bytes and compute SHA-256 over the downloaded stream. Compare both with the local file. If either differs, stop and do not register the object.
@@ -31,9 +69,32 @@ The `uri` field accepts any absolute URI scheme, including `gs://bucket.example.
 
 Never give trainsink storage credentials. It neither receives file contents nor fetches objects.
 
+<!-- docgen:code file=internal/web/testdata/artifacts.json -->
 ```json
-{"run":{"name":"trial-1","lane":"policy"},"step":2048,"kind":"checkpoint","uri":"s3://bucket.example.com/trial-1/2048.bin","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","bytes":1024,"meta":{"format":"bin"}}
+{
+  "run": {
+    "name": "trial-1",
+    "lane": "policy"
+  },
+  "step": 2048,
+  "kind": "checkpoint",
+  "uri": "s3://bucket.example.com/trial-1/2048.bin",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "bytes": 1024,
+  "meta": {
+    "format": "bin"
+  }
+}
 ```
+<!-- /docgen:code -->
+
+All three endpoints return an empty body on success. This JSON fixture describes the expected HTTP status and body, not a JSON envelope sent on the wire:
+
+<!-- docgen:code file=internal/web/testdata/response.json -->
+```json
+{"status": 200, "body": ""}
+```
+<!-- /docgen:code -->
 
 ## Delivery and storage
 
@@ -51,4 +112,20 @@ Metric names must be stable, not per-step labels. The smallint catalog has only 
 - `413`: split the request. Preserve the original keys and values.
 - `503`: check PostgreSQL connectivity, schema, permissions and catalog capacity. Keep unsent batches on disk.
 
-`GET /healthz` checks the process. `GET /readyz` queries the database and checks `runs.last_point_at`. `GET /metrics` exposes `trainsink_requests_total` by endpoint, code and reason, `trainsink_points_total` for committed inserts and corrections, and the `trainsink_request_duration_seconds` histogram. These endpoints are unauthenticated. Restrict access at the network boundary.
+### Timeouts
+
+| Operation | Timeout |
+| --- | --- |
+| Read headers | <!-- docgen:const pkg=cmd name=headerTimeout -->`5s`<!-- /docgen:const --> |
+| Read request | <!-- docgen:const pkg=cmd name=readTimeout -->`10s`<!-- /docgen:const --> |
+| Write response | <!-- docgen:const pkg=cmd name=responseTimeout -->`35s`<!-- /docgen:const --> |
+| Idle connection | <!-- docgen:const pkg=cmd name=idleTimeout -->`1m0s`<!-- /docgen:const --> |
+| Readiness query | <!-- docgen:const pkg=internal/web name=readyTimeout -->`2s`<!-- /docgen:const --> |
+| Store transaction | <!-- docgen:const pkg=internal/web name=writeTimeout -->`20s`<!-- /docgen:const --> |
+| Graceful shutdown | <!-- docgen:const pkg=cmd name=shutdownTimeout -->`35s`<!-- /docgen:const --> |
+
+GET <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> checks the process. GET <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> queries the database and checks `runs.last_point_at`. GET <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> exposes:
+
+- <!-- docgen:const pkg=internal/web name=requestsMetric -->`trainsink_requests_total`<!-- /docgen:const -->: Ingestion requests by endpoint, status code and reason.
+- <!-- docgen:const pkg=internal/web name=pointsMetric -->`trainsink_points_total`<!-- /docgen:const -->: Committed point inserts and corrections.
+- <!-- docgen:const pkg=internal/web name=durationMetric -->`trainsink_request_duration_seconds`<!-- /docgen:const -->: Request latency histogram, including commit time.
