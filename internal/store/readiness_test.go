@@ -19,6 +19,9 @@ func TestEmptySchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if got := store.MaxConnections(db); got != 1 {
+		t.Fatalf("SQLite writer connection limit = %d, want 1", got)
+	}
 	if err = db.Ready(t.Context()); !errors.Is(err, store.ErrSchema) {
 		t.Fatalf("empty schema: %v", err)
 	}

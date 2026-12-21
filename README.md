@@ -115,7 +115,7 @@ done
 
 ### SQLite
 
-Set `TRAINSINK_PERSISTENCE_DATABASE_SQLITE_PATH` to a file in a writable directory. Keep the database, WAL and shared memory files on local storage.
+Set `TRAINSINK_PERSISTENCE_DATABASE_SQLITE_PATH` to a file in a writable directory. Keep the database, WAL and shared memory files on local storage. Each server uses a single connection so writes queue before `BEGIN IMMEDIATE` instead of racing for the SQLite writer lock. Readiness shares this connection. Use PostgreSQL for concurrent writers across replicas.
 
 ```sh
 for migration in migrations/sqlite/*.sql; do

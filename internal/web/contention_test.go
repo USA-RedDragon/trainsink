@@ -10,10 +10,7 @@ import (
 
 func testContention(t *testing.T, h http.Handler, db *testDB) {
 	t.Helper()
-	trainers := 64
-	if db.cfg.Persistence.Database.Driver == "sqlite" {
-		trainers = 2
-	}
+	const trainers = 64
 	const metrics = 300
 	var wg sync.WaitGroup
 	start := make(chan struct{})

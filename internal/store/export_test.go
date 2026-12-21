@@ -5,5 +5,12 @@ import (
 	"gorm.io/gorm"
 )
 
+func MaxConnections(st Store) int {
+	if d, ok := st.(*database); ok {
+		return d.pool.Stats().MaxOpenConnections
+	}
+	return -1
+}
+
 func OpenDatabase(c config.Database) (*gorm.DB, error)           { return openDatabase(c) }
 func MySQLDialect(c config.MySQLOptions) (gorm.Dialector, error) { return mysqlDialect(c) }

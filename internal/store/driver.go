@@ -24,5 +24,8 @@ func New(cfg *config.Config) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Persistence.Database.Driver == config.DatabaseDriverSQLite {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	return &database{q: query.Use(db), driver: cfg.Persistence.Database.Driver, pool: sqlDB}, nil
 }
