@@ -146,7 +146,8 @@ func checkVersion(v query.ISchemaVersionDo) error {
 
 func (d *database) Write(ctx context.Context, items []Iteration) (int64, error) {
 	var count int64
-	err := d.q.Transaction(func(tx *query.Query) error {
+	err := d.q.UnderlyingDB().WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		tx := d.q.ForWrite(db)
 		runs, names := collect(items)
 		ids, err := d.resolveRuns(ctx, tx, runs)
 		if err != nil {

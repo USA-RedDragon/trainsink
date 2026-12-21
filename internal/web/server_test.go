@@ -288,6 +288,7 @@ func testDatabase(t *testing.T, db *testDB) {
 	testOperations(t, h, db)
 	testExamples(t, h, db)
 	testUploadReplay(t, db, st)
+	testContention(t, h, db)
 	testRollback(t, h, db)
 }
 
