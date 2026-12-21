@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/config"
 	"github.com/USA-RedDragon/trainsink/internal/storage"
@@ -25,17 +26,19 @@ const (
 )
 
 type bucket struct {
-	mu        sync.Mutex
-	t         *testing.T
-	pending   map[string][]string
-	next      int
-	sizes     []int
-	data      string
-	committed bool
-	aborts    int
-	race      bool
-	fail      string
-	autoAbort bool
+	mu          sync.Mutex
+	t           *testing.T
+	pending     map[string][]string
+	next        int
+	sizes       []int
+	data        string
+	committed   bool
+	aborts      int
+	race        bool
+	fail        string
+	autoAbort   bool
+	concurrency int
+	beforePart  func(string)
 }
 
 func loopback(t *testing.T, b *bucket, part, maxBytes int64) storage.Storage {
@@ -45,7 +48,7 @@ func loopback(t *testing.T, b *bucket, part, maxBytes int64) storage.Storage {
 	server := httptest.NewServer(b)
 	t.Cleanup(server.Close)
 	c := config.Uploads{Driver: config.UploadsDriverS3, MaxBytes: maxBytes, S3Options: config.S3Options{
-		Endpoint: server.URL, Bucket: "objects", Region: "us-east-1", PathStyle: true, AccessKey: "test", SecretKey: "example", PartSize: part,
+		Endpoint: server.URL, Bucket: "objects", Region: "us-east-1", PathStyle: true, AccessKey: "test", SecretKey: "example", PartSize: part, Concurrency: b.concurrency,
 	}}
 	s, err := storage.New(t.Context(), c)
 	if err != nil {
@@ -55,6 +58,9 @@ func loopback(t *testing.T, b *bucket, part, maxBytes int64) storage.Storage {
 }
 
 func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if b.beforePart != nil && r.Method == http.MethodPut {
+		b.beforePart(r.URL.Query().Get("partNumber"))
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if r.URL.Path != "/objects/"+key || !strings.Contains(r.Header.Get("Authorization"), "Credential=test/") {
@@ -94,15 +100,22 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPut:
 		n := query.Get("partNumber")
-		if n != strconv.Itoa(len(parts)+1) {
+		number, err := strconv.Atoi(n)
+		if err != nil || number < 1 || number > 10000 {
 			b.t.Errorf("unexpected part %s", n)
+			return
+		}
+		for len(parts) < number {
+			parts = append(parts, "")
+			b.sizes = append(b.sizes, 0)
 		}
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			b.t.Error(err)
 		}
-		b.sizes = append(b.sizes, len(data))
-		b.pending[id] = append(parts, string(data))
+		b.sizes[number-1] = len(data)
+		parts[number-1] = string(data)
+		b.pending[id] = parts
 		w.Header().Set("ETag", `"tag`+n+`"`)
 	case http.MethodPost:
 		b.complete(w, r, id, parts)
@@ -269,6 +282,70 @@ func TestS3DefaultPartSize(t *testing.T) {
 	defer b.mu.Unlock()
 	if len(b.sizes) != 1 {
 		t.Errorf("unexpected parts %v", b.sizes)
+	}
+}
+
+type trackingReader struct {
+	*strings.Reader
+	buffers map[*byte]bool
+}
+
+func (r *trackingReader) Read(p []byte) (int, error) {
+	r.buffers[&p[:cap(p)][cap(p)-1]] = true
+	return r.Reader.Read(p)
+}
+
+func TestS3Pipeline(t *testing.T) {
+	t.Parallel()
+	third := make(chan struct{})
+	b := &bucket{concurrency: 2, beforePart: func(number string) {
+		switch number {
+		case "1":
+			select {
+			case <-third:
+			case <-time.After(5 * time.Second):
+				t.Error("first part blocked later uploads")
+			}
+		case "3":
+			close(third)
+		}
+	}}
+	data := strings.Repeat("a", partSize) + strings.Repeat("b", partSize) + "end"
+	body := &trackingReader{strings.NewReader(data), make(map[*byte]bool)}
+	s := loopback(t, b, partSize, int64(len(data)))
+	if _, err := s.Put(t.Context(), key, body, fmt.Sprintf("%x", sha256.Sum256([]byte(data)))); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.buffers) != 2 {
+		t.Errorf("used %d buffers, want 2", len(body.buffers))
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.data != data {
+		t.Error("out-of-order upload changed content")
+	}
+}
+
+func TestS3PipelineFailure(t *testing.T) {
+	t.Parallel()
+	b := &bucket{concurrency: 2, fail: http.MethodPut}
+	s := loopback(t, b, partSize, 3*partSize)
+	body := strings.NewReader(strings.Repeat("x", 3*partSize))
+	_, err := s.Put(t.Context(), key, body, "")
+	type httpError interface {
+		error
+		HTTPStatusCode() int
+	}
+	if response, ok := errors.AsType[httpError](err); !ok || response.HTTPStatusCode() != http.StatusForbidden {
+		t.Fatalf("lost part error: %v", err)
+	}
+	if body.Len() < partSize {
+		t.Error("read past the two in-flight parts")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.aborts != 1 || len(b.pending) != 0 || b.committed {
+		t.Errorf("aborts %d, pending %d, committed %v", b.aborts, len(b.pending), b.committed)
 	}
 }
 

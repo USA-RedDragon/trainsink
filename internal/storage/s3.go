@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/trainsink/internal/config"
@@ -23,6 +24,7 @@ type s3Storage struct {
 	client        *s3.Client
 	bucket        string
 	max, partSize int64
+	concurrency   int
 }
 
 func newS3(ctx context.Context, c config.Uploads) (Storage, error) {
@@ -32,6 +34,12 @@ func newS3(ctx context.Context, c config.Uploads) (Storage, error) {
 	}
 	if opts.PartSize < 5<<20 || opts.PartSize > 5<<30 || opts.PartSize > math.MaxInt {
 		return nil, errors.New("invalid S3 part size")
+	}
+	if opts.Concurrency == 0 {
+		opts.Concurrency = 1
+	}
+	if opts.Concurrency < 1 || opts.Concurrency > 32 {
+		return nil, errors.New("invalid S3 concurrency")
 	}
 	load := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(opts.Region)}
 	if (opts.AccessKey == "") != (opts.SecretKey == "") {
@@ -51,7 +59,7 @@ func newS3(ctx context.Context, c config.Uploads) (Storage, error) {
 			o.BaseEndpoint = aws.String(opts.Endpoint)
 		}
 	})
-	return s3Storage{client: client, bucket: opts.Bucket, max: c.MaxBytes, partSize: opts.PartSize}, nil
+	return s3Storage{client: client, bucket: opts.Bucket, max: c.MaxBytes, partSize: opts.PartSize, concurrency: opts.Concurrency}, nil
 }
 
 func (s s3Storage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -92,26 +100,7 @@ func (s s3Storage) Put(ctx context.Context, key string, body io.Reader, expected
 			retErr = errors.Join(retErr, abortErr)
 		}
 	}()
-	var parts []types.CompletedPart
-	var number int32
-	obj, err := transfer(ctx, body, s.max, s.partSize, expectedHex, func(data []byte) error {
-		if number >= 10000 {
-			return ErrTooLarge
-		}
-		number++
-		part, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
-			Bucket: &s.bucket, Key: &key, UploadId: upload.UploadId,
-			PartNumber: aws.Int32(number), Body: bytes.NewReader(data),
-		})
-		if err != nil {
-			return err
-		}
-		if aws.ToString(part.ETag) == "" {
-			return errors.New("S3 returned no part ETag")
-		}
-		parts = append(parts, types.CompletedPart{PartNumber: aws.Int32(number), ETag: part.ETag})
-		return nil
-	})
+	obj, parts, err := s.uploadParts(ctx, key, upload.UploadId, body, expectedHex)
 	if err != nil {
 		return Object{}, err
 	}
@@ -129,6 +118,91 @@ func (s s3Storage) Put(ctx context.Context, key string, body io.Reader, expected
 	}
 	complete = true
 	return obj, nil
+}
+
+func (s s3Storage) uploadParts(ctx context.Context, key string, id *string, body io.Reader, expected string) (Object, []types.CompletedPart, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	free := make(chan []byte, s.concurrency)
+	for range s.concurrency {
+		free <- nil
+	}
+	acquire := func(size int64) []byte {
+		select {
+		case <-ctx.Done():
+			return nil
+		case buf := <-free:
+			if buf == nil {
+				return make([]byte, size)
+			}
+			return buf[:size]
+		}
+	}
+	type result struct {
+		number int32
+		tag    string
+	}
+	type job struct {
+		data []byte
+		part *result
+	}
+	jobs := make(chan job)
+	var workers sync.WaitGroup
+	for range s.concurrency {
+		workers.Go(func() {
+			for j := range jobs {
+				tag, err := s.uploadPart(ctx, &key, id, &j.part.number, j.data)
+				if err != nil {
+					cancel(err)
+				} else {
+					j.part.tag = *tag
+				}
+				free <- j.data
+			}
+		})
+	}
+	var parts []types.CompletedPart
+	var slots []result
+	var count int32
+	obj, err := transferParts(ctx, body, s.max, s.partSize, expected, acquire, func(data []byte) error {
+		if count >= 10000 {
+			return ErrTooLarge
+		}
+		// Workers need stable addresses even when the completion list grows.
+		if len(slots) == 0 {
+			slots = make([]result, 64)
+		}
+		part := &slots[0]
+		slots = slots[1:]
+		count++
+		part.number = count
+		parts = append(parts, types.CompletedPart{PartNumber: &part.number, ETag: &part.tag})
+		select {
+		case jobs <- job{data, part}:
+			return nil
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	})
+	close(jobs)
+	if err != nil {
+		cancel(err)
+	}
+	workers.Wait()
+	return obj, parts, context.Cause(ctx)
+}
+
+func (s s3Storage) uploadPart(ctx context.Context, key, id *string, number *int32, data []byte) (*string, error) {
+	part, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
+		Bucket: &s.bucket, Key: key, UploadId: id, PartNumber: number, Body: bytes.NewReader(data),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if aws.ToString(part.ETag) == "" {
+		return nil, errors.New("S3 returned no part ETag")
+	}
+	return part.ETag, nil
 }
 
 func status(err error) int {

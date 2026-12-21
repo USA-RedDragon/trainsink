@@ -68,13 +68,14 @@ type filesystemOptionsShadow struct {
 }
 
 type s3OptionsShadow struct {
-	Endpoint  *string `json:"endpoint"   toml:"endpoint"   yaml:"endpoint"`
-	Region    *string `json:"region"     toml:"region"     yaml:"region"`
-	Bucket    *string `json:"bucket"     toml:"bucket"     yaml:"bucket"`
-	PathStyle *bool   `json:"path-style" toml:"path-style" yaml:"path-style"`
-	AccessKey *string `json:"access-key" toml:"access-key" yaml:"access-key"`
-	SecretKey *string `json:"secret-key" toml:"secret-key" yaml:"secret-key"`
-	PartSize  *int64  `json:"part-size"  toml:"part-size"  yaml:"part-size"`
+	Endpoint    *string `json:"endpoint"    toml:"endpoint"    yaml:"endpoint"`
+	Region      *string `json:"region"      toml:"region"      yaml:"region"`
+	Bucket      *string `json:"bucket"      toml:"bucket"      yaml:"bucket"`
+	PathStyle   *bool   `json:"path-style"  toml:"path-style"  yaml:"path-style"`
+	AccessKey   *string `json:"access-key"  toml:"access-key"  yaml:"access-key"`
+	SecretKey   *string `json:"secret-key"  toml:"secret-key"  yaml:"secret-key"`
+	PartSize    *int64  `json:"part-size"   toml:"part-size"   yaml:"part-size"`
+	Concurrency *int    `json:"concurrency" toml:"concurrency" yaml:"concurrency"`
 }
 
 type uploadsShadow struct {
@@ -147,6 +148,8 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("persistence.uploads.s3.path-style", configulator.LayerDefault, "default tag")
 	cfg.Persistence.Uploads.S3Options.PartSize = int64(16777216)
 	set("persistence.uploads.s3.part-size", configulator.LayerDefault, "default tag")
+	cfg.Persistence.Uploads.S3Options.Concurrency = 1
+	set("persistence.uploads.s3.concurrency", configulator.LayerDefault, "default tag")
 	cfg.Persistence.Uploads.MaxBytes = int64(10737418240)
 	set("persistence.uploads.max-bytes", configulator.LayerDefault, "default tag")
 	return nil
@@ -308,6 +311,10 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 				if s.Persistence.Uploads.S3Options.PartSize != nil {
 					cfg.Persistence.Uploads.S3Options.PartSize = *s.Persistence.Uploads.S3Options.PartSize
 					set("persistence.uploads.s3.part-size", configulator.LayerFile, file)
+				}
+				if s.Persistence.Uploads.S3Options.Concurrency != nil {
+					cfg.Persistence.Uploads.S3Options.Concurrency = *s.Persistence.Uploads.S3Options.Concurrency
+					set("persistence.uploads.s3.concurrency", configulator.LayerFile, file)
 				}
 			}
 			if s.Persistence.Uploads.MaxBytes != nil {
@@ -537,6 +544,19 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Persistence.Uploads.S3Options.PartSize = p
 		set("persistence.uploads.s3.part-size", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "s3", "concurrency"); ok {
+		p, err := strconv.ParseInt(v, 10, strconv.IntSize)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.concurrency",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.Concurrency = int(p)
+		set("persistence.uploads.s3.concurrency", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "persistence", "uploads", "max-bytes"); ok {
 		p, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
@@ -596,10 +616,11 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "access-key",
 		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "secret-key",
 		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "part-size",
+		"persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "concurrency",
 		"persistence" + o.Separator + "uploads" + o.Separator + "max-bytes",
 		"tokens",
 	}
-	shorts := []string{"", "", "", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
+	shorts := []string{"", "", "", "", "p", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
 			return &configulator.FlagConflictError{
@@ -651,8 +672,9 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[25], "", "Optional static S3 access key ID")
 	fs.String(names[26], "", "Optional static S3 secret access key")
 	fs.Int64(names[27], 16777216, "S3 multipart upload part size in bytes (5 MiB to 5 GiB)")
-	fs.Int64(names[28], 10737418240, "Maximum bytes per upload")
-	fs.StringSlice(names[29], nil, "Accepted bearer tokens (comma-separated in the environment)")
+	fs.Var(impl.NewInt(1), names[28], "Maximum part buffers per S3 upload (1 to 32, 1 for serial uploads)")
+	fs.Int64(names[29], 10737418240, "Maximum bytes per upload")
+	fs.StringSlice(names[30], nil, "Accepted bearer tokens (comma-separated in the environment)")
 	return nil
 }
 
@@ -992,6 +1014,18 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Persistence.Uploads.S3Options.PartSize = v
 		set("persistence.uploads.s3.part-size", configulator.LayerCLI, "--"+n)
+	}
+	if n := "persistence" + o.Separator + "uploads" + o.Separator + "s3" + o.Separator + "concurrency"; fs.Changed(n) {
+		v, err := fs.GetInt(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "persistence.uploads.s3.concurrency",
+				Source: "--" + n,
+			}
+		}
+		cfg.Persistence.Uploads.S3Options.Concurrency = v
+		set("persistence.uploads.s3.concurrency", configulator.LayerCLI, "--"+n)
 	}
 	if n := "persistence" + o.Separator + "uploads" + o.Separator + "max-bytes"; fs.Changed(n) {
 		v, err := fs.GetInt64(n)
@@ -2021,6 +2055,26 @@ func (s *s3OptionsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			default:
 				return configJSONError(path+".part-size", v, fmt.Errorf("expected a number, got %v", v.Kind()))
 			}
+		case "concurrency":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".concurrency", v, err)
+				}
+				if raw < math.MinInt || raw > math.MaxInt {
+					return configJSONError(path+".concurrency", v, fmt.Errorf("%d overflows int", raw))
+				}
+				num := int(raw)
+				s.Concurrency = &num
+			default:
+				return configJSONError(path+".concurrency", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
 				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
@@ -2074,6 +2128,7 @@ func (c Config) PrintConfig() string {
 	b.WriteString("persistence.uploads.s3.access-key = (redacted)\n")
 	b.WriteString("persistence.uploads.s3.secret-key = (redacted)\n")
 	fmt.Fprintf(&b, "persistence.uploads.s3.part-size = %v\n", c.Persistence.Uploads.S3Options.PartSize)
+	fmt.Fprintf(&b, "persistence.uploads.s3.concurrency = %v\n", c.Persistence.Uploads.S3Options.Concurrency)
 	fmt.Fprintf(&b, "persistence.uploads.max-bytes = %v\n", c.Persistence.Uploads.MaxBytes)
 	b.WriteString("tokens = (redacted)\n")
 	return b.String()

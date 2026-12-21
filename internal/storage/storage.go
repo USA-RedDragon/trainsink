@@ -63,13 +63,27 @@ const bufferSize = 64 << 10
 
 // transfer reuses one buffer. consume must finish with each part before returning.
 func transfer(ctx context.Context, body io.Reader, maxBytes, partSize int64, expected string, consume func([]byte) error) (Object, error) {
+	var buf []byte
+	return transferParts(ctx, body, maxBytes, partSize, expected, func(size int64) []byte {
+		if buf == nil {
+			buf = make([]byte, size)
+		}
+		return buf
+	}, consume)
+}
+
+// transferParts reads and hashes in order. Each buffer belongs to consume until it releases it for reuse.
+func transferParts(ctx context.Context, body io.Reader, maxBytes, partSize int64, expected string, acquire func(int64) []byte, consume func([]byte) error) (Object, error) {
 	if maxBytes > 0 && maxBytes < partSize {
 		partSize = maxBytes + 1
 	}
-	buf := make([]byte, partSize)
 	hash := sha256.New()
 	var size int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return Object{}, err
+		}
+		buf := acquire(partSize)
 		if err := ctx.Err(); err != nil {
 			return Object{}, err
 		}
@@ -86,10 +100,12 @@ func transfer(ctx context.Context, body io.Reader, maxBytes, partSize int64, exp
 			return Object{}, ErrTooLarge
 		}
 		if n > 0 || size == 0 {
-			hash.Write(part[:n])
 			if saveErr := consume(part[:n]); saveErr != nil {
 				return Object{}, saveErr
 			}
+			// The uploader and digest can read the same immutable part in
+			// parallel. Only this loop reacquires and overwrites its buffer.
+			hash.Write(part[:n])
 		}
 		if eof {
 			break

@@ -66,6 +66,8 @@ persistence:
       # secret-key: "(secret)"
       # S3 multipart upload part size in bytes (5 MiB to 5 GiB)
       part-size: 16777216
+      # Maximum part buffers per S3 upload (1 to 32, 1 for serial uploads)
+      concurrency: 1
     # Maximum bytes per upload
     max-bytes: 10737418240
 # Accepted bearer tokens (comma-separated in the environment)

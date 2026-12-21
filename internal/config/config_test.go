@@ -31,7 +31,7 @@ func TestConfig(t *testing.T) {
 		t.Error("secrets visible")
 	}
 	uploads := cfg.Persistence.Uploads
-	if uploads.Driver != config.UploadsDriverFilesystem || uploads.FilesystemOptions.Directory != "uploads" || uploads.MaxBytes != 10737418240 || uploads.S3Options.PartSize != 16777216 || uploads.S3Options.Region != "us-east-1" || uploads.S3Options.PathStyle {
+	if uploads.Driver != config.UploadsDriverFilesystem || uploads.FilesystemOptions.Directory != "uploads" || uploads.MaxBytes != 10737418240 || uploads.S3Options.PartSize != 16<<20 || uploads.S3Options.Concurrency != 1 || uploads.S3Options.Region != "us-east-1" || uploads.S3Options.PathStyle {
 		t.Error("unexpected upload defaults")
 	}
 	cfg.Persistence.Database.Driver = "unknown"
@@ -111,7 +111,7 @@ func TestS3Uploads(t *testing.T) {
 	if _, err := load(env); err != nil {
 		t.Errorf("S3 without static credentials: %v", err)
 	}
-	for key, value := range map[string]string{"BUCKET": " ", "REGION": " ", "ACCESS_KEY": testAccess, "SECRET_KEY": testSecret, "PART_SIZE": "5242879"} {
+	for key, value := range map[string]string{"BUCKET": " ", "REGION": " ", "ACCESS_KEY": testAccess, "SECRET_KEY": testSecret, "PART_SIZE": "5242879", "CONCURRENCY": "0"} {
 		env[prefix+key] = value
 		if _, err := load(env); err == nil {
 			t.Errorf("accepted invalid S3 %s", key)
@@ -119,16 +119,28 @@ func TestS3Uploads(t *testing.T) {
 		delete(env, prefix+key)
 		env[prefix+"BUCKET"] = testBucket
 	}
+	env[prefix+"CONCURRENCY"] = "33"
+	if _, err := load(env); err == nil {
+		t.Error("accepted excessive concurrency")
+	}
+	delete(env, prefix+"CONCURRENCY")
+	const maxBytes = "TRAINSINK_PERSISTENCE_UPLOADS_MAX_BYTES"
+	env[maxBytes] = "167772160001"
+	if _, err := load(env); err == nil {
+		t.Error("accepted upload limit requiring more than 10000 parts")
+	}
+	env[maxBytes] = "167772160000"
 	env[prefix+"ACCESS_KEY"] = testAccess
 	env[prefix+"SECRET_KEY"] = testSecret
 	env[prefix+"ENDPOINT"] = "https://example.com"
 	env[prefix+"PATH_STYLE"] = "true"
+	env[prefix+"CONCURRENCY"] = "1"
 	cfg, err := load(env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := cfg.Persistence.Uploads.S3Options
-	if cfg.Persistence.Uploads.Driver != config.UploadsDriverS3 || s.Bucket != testBucket || s.Endpoint != "https://example.com" || !s.PathStyle || s.AccessKey != testAccess || s.SecretKey != testSecret {
+	if cfg.Persistence.Uploads.Driver != config.UploadsDriverS3 || s.Bucket != testBucket || s.Endpoint != "https://example.com" || s.Concurrency != 1 || !s.PathStyle || s.AccessKey != testAccess || s.SecretKey != testSecret {
 		t.Error("unexpected S3 configuration")
 	}
 	if strings.Contains(cfg.PrintConfig(), testAccess) || strings.Contains(cfg.PrintConfig(), testSecret) {

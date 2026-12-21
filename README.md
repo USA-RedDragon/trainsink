@@ -85,6 +85,8 @@ cmp example.bin restored.bin
 
 The default driver stores objects under `uploads`. Mount a persistent directory writable by UID 65532 at `/uploads` in the container. To use S3, set `persistence.uploads.driver` to `s3` and select a dedicated bucket and region. The standard AWS credential chain is used unless you supply both keys. For a compatible service, set the endpoint and, if needed, path-style addressing. The service must honor conditional multipart completion. Mount trusted CA certificates for HTTPS in the scratch image.
 
+Each S3 upload uses at most `concurrency` part buffers, including the one being filled. The default is one reusable 16 MiB buffer. Set `persistence.uploads.s3.concurrency` to `2` or higher to overlap reads and uploads when network latency warrants the extra memory. Set `persistence.uploads.s3.part-size` high enough to fit `persistence.uploads.max-bytes` in 10,000 parts.
+
 You can stream without a content length. Repeating the same upload returns `200`; different bytes at that key return `409`. `POST /v1/artifacts` still registers metadata for objects managed elsewhere. See [storage and retry rules](DESIGN.md) and the [configuration table](#configuration).
 
 ## Database
@@ -159,6 +161,7 @@ Settings override defaults in this order: [YAML file](config.example.yaml), envi
 | `persistence.uploads.s3.access-key`         | string         |               | `TRAINSINK_PERSISTENCE_UPLOADS_S3_ACCESS_KEY`         | `--persistence.uploads.s3.access-key`         | Optional static S3 access key ID (secret)                                       |
 | `persistence.uploads.s3.secret-key`         | string         |               | `TRAINSINK_PERSISTENCE_UPLOADS_S3_SECRET_KEY`         | `--persistence.uploads.s3.secret-key`         | Optional static S3 secret access key (secret)                                   |
 | `persistence.uploads.s3.part-size`          | integer        | `16777216`    | `TRAINSINK_PERSISTENCE_UPLOADS_S3_PART_SIZE`          | `--persistence.uploads.s3.part-size`          | S3 multipart upload part size in bytes (5 MiB to 5 GiB)                         |
+| `persistence.uploads.s3.concurrency`        | integer        | `1`           | `TRAINSINK_PERSISTENCE_UPLOADS_S3_CONCURRENCY`        | `--persistence.uploads.s3.concurrency`        | Maximum part buffers per S3 upload (1 to 32, 1 for serial uploads)              |
 | `persistence.uploads.max-bytes`             | integer        | `10737418240` | `TRAINSINK_PERSISTENCE_UPLOADS_MAX_BYTES`             | `--persistence.uploads.max-bytes`             | Maximum bytes per upload                                                        |
 | `tokens`                                    | list of string |               | `TRAINSINK_TOKENS`                                    | `--tokens`                                    | Accepted bearer tokens (comma-separated in the environment) (required) (secret) |
 
@@ -195,6 +198,7 @@ Flags:
       --persistence.uploads.max-bytes int                        Maximum bytes per upload (default 10737418240)
       --persistence.uploads.s3.access-key string                 Optional static S3 access key ID
       --persistence.uploads.s3.bucket string                     S3 bucket for uploads
+      --persistence.uploads.s3.concurrency int                   Maximum part buffers per S3 upload (1 to 32, 1 for serial uploads) (default 1)
       --persistence.uploads.s3.endpoint string                   Optional S3 endpoint URL
       --persistence.uploads.s3.part-size int                     S3 multipart upload part size in bytes (5 MiB to 5 GiB) (default 16777216)
       --persistence.uploads.s3.path-style[=true|false]           Use path-style S3 addressing

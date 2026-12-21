@@ -28,13 +28,14 @@ type FilesystemOptions struct {
 
 // S3Options configures an S3-compatible bucket.
 type S3Options struct {
-	Endpoint  string `name:"endpoint" description:"Optional S3 endpoint URL"`
-	Region    string `name:"region" default:"us-east-1" description:"S3 signing region"`
-	Bucket    string `name:"bucket" description:"S3 bucket for uploads"`
-	PathStyle bool   `name:"path-style" default:"false" description:"Use path-style S3 addressing"`
-	AccessKey string `name:"access-key" secret:"true" description:"Optional static S3 access key ID"`
-	SecretKey string `name:"secret-key" secret:"true" description:"Optional static S3 secret access key"`
-	PartSize  int64  `name:"part-size" default:"16777216" description:"S3 multipart upload part size in bytes (5 MiB to 5 GiB)"`
+	Endpoint    string `name:"endpoint" description:"Optional S3 endpoint URL"`
+	Region      string `name:"region" default:"us-east-1" description:"S3 signing region"`
+	Bucket      string `name:"bucket" description:"S3 bucket for uploads"`
+	PathStyle   bool   `name:"path-style" default:"false" description:"Use path-style S3 addressing"`
+	AccessKey   string `name:"access-key" secret:"true" description:"Optional static S3 access key ID"`
+	SecretKey   string `name:"secret-key" secret:"true" description:"Optional static S3 secret access key"`
+	PartSize    int64  `name:"part-size" default:"16777216" description:"S3 multipart upload part size in bytes (5 MiB to 5 GiB)"`
+	Concurrency int    `name:"concurrency" default:"1" description:"Maximum part buffers per S3 upload (1 to 32, 1 for serial uploads)"`
 }
 
 func (u Uploads) validate() error {
@@ -54,8 +55,14 @@ func (u Uploads) validate() error {
 		if (s.AccessKey == "") != (s.SecretKey == "") {
 			return errors.New("S3 access key and secret key must be set together")
 		}
+		if s.Concurrency < 1 || s.Concurrency > 32 {
+			return errors.New("S3 concurrency must be between 1 and 32")
+		}
 		if s.PartSize < 5<<20 || s.PartSize > 5<<30 {
 			return errors.New("S3 part size must be between 5 MiB and 5 GiB")
+		}
+		if u.MaxBytes > 10000*s.PartSize {
+			return errors.New("S3 upload limit exceeds 10000 parts")
 		}
 	default:
 		return errors.New("unknown uploads driver")
