@@ -520,3 +520,12 @@ func testRollback(t *testing.T, h http.Handler, db *testDB) {
 		check(t, db, "SELECT max(id) FROM metrics", 32766)
 	}
 }
+
+func sqliteMigrations(t testing.TB) []string {
+	t.Helper()
+	files, err := filepath.Glob("../../migrations/sqlite/[0-9][0-9][0-9].sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("SQLite migrations: %v", err)
+	}
+	return files
+}

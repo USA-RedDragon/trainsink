@@ -55,8 +55,9 @@ func loadStore(t *testing.T) store.Store {
 		cfg.Driver = config.DatabaseDriverSQLite
 		cfg.SQLiteOptions.Path = filepath.Join(t.TempDir(), "load.db")
 		db.migrations = openSQL(t, "sqlite", cfg.SQLiteOptions.Path)
-		db.migrate(t, "001.sql")
-		db.migrate(t, "004.sql")
+		for _, file := range sqliteMigrations(t) {
+			db.migrate(t, filepath.Base(file))
+		}
 	}
 	st := db.openStore(t)
 	if err := st.Ready(t.Context()); err != nil {
@@ -177,8 +178,6 @@ func TestLoad(t *testing.T) {
 		wg.Go(func() {
 			for i := w; i < *requests; i += *trainers {
 				due := time.Now()
-				// Each trainer has a deterministic queue. If it falls behind, the next
-				// request still pays all time since its original scheduled arrival.
 				if *offered > 0 {
 					due = arrival(start, i, *offered)
 					time.Sleep(time.Until(due))
