@@ -101,6 +101,8 @@ done
 
 TLS is required by default. `sslmode=require` encrypts the connection. To verify the server, mount a CA certificate at `/ca.pem` and use `sslmode=verify-full&sslrootcert=/ca.pem` in the DSN.
 
+Set `pool_max_conns` in the PostgreSQL DSN to budget connections across replicas. Without an explicit limit pgx uses the larger of four and the process-visible CPU count. Keep the cap times the peak replica count below the role's connection limit, including rolling updates. For example, with a CNPG role limited to 16 connections and two overlapping replicas, `pool_max_conns=7` leaves two connections free. Reduce it further if other clients share the role. Keep pgx's prepared statement cache enabled unless a proxy requires otherwise.
+
 ### MySQL or MariaDB
 
 Use a Go MySQL DSN such as `writer:password@tcp(db.example.com:3306)/experiments?tls=true`. TLS is required by default. Use the same database in the client:

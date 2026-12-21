@@ -279,6 +279,9 @@ func testDatabase(t *testing.T, db *testDB) {
 	checkCatalog(t, db, 2)
 	send(t, h, strings.Replace(iteration, "1.25", "2.5", 1))
 	check(t, db, "SELECT count(*) FROM points WHERE value=2.5 AND step=9007199254740993", 1)
+	if db.postgres() {
+		testPointReplay(t, db, st, sample)
+	}
 	testArray(t, h, db)
 	testInvalid(t, h, db)
 	testUpdates(t, h, db)
