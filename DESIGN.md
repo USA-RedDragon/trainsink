@@ -128,7 +128,7 @@ On SIGTERM or interrupt the API returns `503` from `/readyz` but continues accep
 
 For Kubernetes, use at least two replicas, a rolling update with `maxUnavailable: 0` and `maxSurge: 1`, and a PodDisruptionBudget with `minAvailable: 1` for two replicas. Probe `/readyz` for readiness and `/healthz` for liveness. Let Kubernetes send SIGTERM directly to the process. No `preStop` sleep is needed. If a pre-stop hook is required, include its runtime in the grace period; it runs before SIGTERM. Set `terminationGracePeriodSeconds` above the hook, drain delay, shutdown timeout and cleanup allowance combined (for example, 180 seconds with the defaults and no hook).
 
-Replicas must share the same database and object namespace. Use PostgreSQL or MySQL/MariaDB and a shared S3 bucket for multiple nodes. Do not put SQLite WAL files on a network filesystem or use separate local upload directories across replicas. Roll only schema-compatible versions; migration 004 requires a coordinated upgrade.
+Replicas must share the same database and object namespace. Use PostgreSQL or MySQL/MariaDB and a shared S3 bucket for multiple nodes. Do not put SQLite WAL files on a network filesystem or use separate local upload directories across replicas. Roll only schema-compatible versions; migration 005 requires a coordinated upgrade.
 
 ## Failures and monitoring
 
