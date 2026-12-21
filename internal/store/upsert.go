@@ -71,14 +71,8 @@ func writePoints(ctx context.Context, q *query.Query, id int32, step int64, cata
 		keys = append(keys, key)
 	}
 	for batch := range slices.Chunk(keys, batchSize) {
-		rows, err := p.WithContext(ctx).Where(p.RunID.Eq(id), p.Step.Eq(step), p.MetricID.In(batch...)).Find()
-		if err != nil {
+		if err := removeUnchanged(ctx, q, id, step, batch, wanted); err != nil {
 			return 0, err
-		}
-		for _, row := range rows {
-			if wanted[row.MetricID] == row.Value {
-				delete(wanted, row.MetricID)
-			}
 		}
 	}
 	if len(wanted) == 0 {
@@ -89,5 +83,31 @@ func writePoints(ctx context.Context, q *query.Query, id int32, step int64, cata
 		changes = append(changes, &model.Point{RunID: id, MetricID: key, Step: step, Value: value})
 	}
 	upsert := conflict([]field.Expr{p.MetricID, p.RunID, p.Step}, p.Value)
-	return int64(len(changes)), p.WithContext(ctx).Clauses(upsert).CreateInBatches(changes, batchSize)
+	// The SQLite driver scans the argument list for every bind. Keep
+	// four-column inserts below the 2,000-parameter quadratic hot spot.
+	limit := batchSize
+	if len(changes) > 250 && q.UnderlyingDB().Name() == "sqlite" {
+		limit = 250
+	}
+	return int64(len(changes)), p.WithContext(ctx).Clauses(upsert).CreateInBatches(changes, limit)
+}
+
+func removeUnchanged(ctx context.Context, q *query.Query, id int32, step int64, keys []int16, wanted map[int16]float64) error {
+	p := q.Point
+	rows, err := p.WithContext(ctx).Select(p.MetricID, p.Value).Where(p.RunID.Eq(id), p.Step.Eq(step), p.MetricID.In(keys...)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var key int16
+	var value float64
+	for rows.Next() {
+		if err := rows.Scan(&key, &value); err != nil {
+			return err
+		}
+		if wanted[key] == value {
+			delete(wanted, key)
+		}
+	}
+	return rows.Err()
 }
