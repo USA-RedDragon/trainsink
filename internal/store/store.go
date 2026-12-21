@@ -172,14 +172,15 @@ func (d *database) Write(ctx context.Context, items []Iteration) (int64, error) 
 			fresh = catalog
 		}
 		changed := make(map[int32]bool)
-		for _, item := range items {
-			id := ids[item.Run.Name]
-			n, err := writeItem(ctx, tx, id, catalog, item)
+		for remaining := items; len(remaining) > 0; {
+			group := recordGroup(remaining)
+			remaining = remaining[len(group):]
+			n, err := writeGroup(ctx, tx, ids, catalog, group)
 			if err != nil {
 				return err
 			}
 			if n > 0 {
-				changed[id] = true
+				changed[ids[group[0].Run.Name]] = true
 				count += n
 			}
 		}
@@ -251,6 +252,7 @@ func resolve(ctx context.Context, tx *query.Query, in Run) (int32, error) {
 	if in.Group == nil && in.Host == nil && in.Tags == nil && len(in.Params) == 0 {
 		return row.ID, nil
 	}
+	before := *row
 	if in.Group != nil {
 		row.GroupName = in.Group
 	}
@@ -270,6 +272,10 @@ func resolve(ctx context.Context, tx *query.Query, in Run) (int32, error) {
 		if err != nil {
 			return 0, err
 		}
+	}
+	if sameString(before.GroupName, row.GroupName) && sameString(before.Host, row.Host) &&
+		slices.Equal(before.Tags, row.Tags) && sameJSON(before.Params, row.Params) {
+		return row.ID, nil
 	}
 	_, err = r.WithContext(ctx).Where(r.ID.Eq(row.ID)).Select(r.GroupName, r.Host, r.Params, r.Tags).Updates(row)
 	return row.ID, err

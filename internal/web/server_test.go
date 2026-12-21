@@ -299,6 +299,7 @@ func testDatabase(t *testing.T, db *testDB) {
 	testContention(t, h, db)
 	testRollback(t, h, db)
 	testPermanentMetrics(t, db)
+	testReplayWrites(t, h, db)
 }
 
 func testArray(t *testing.T, h http.Handler, db *testDB) {

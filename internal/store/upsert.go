@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"slices"
@@ -11,6 +10,9 @@ import (
 	"gorm.io/gen/field"
 	"gorm.io/gorm/clause"
 )
+
+// Keep eight-column inserts below 1,000 binds on SQLite.
+const recordLimit = 120
 
 func conflict(keys []field.Expr, values ...field.Expr) clause.OnConflict {
 	columns := make([]clause.Column, len(keys))
@@ -24,40 +26,75 @@ func conflict(keys []field.Expr, values ...field.Expr) clause.OnConflict {
 	return clause.OnConflict{Columns: columns, DoUpdates: clause.AssignmentColumns(names)}
 }
 
-func writeItem(ctx context.Context, q *query.Query, id int32, catalog map[string]int16, item Iteration) (int64, error) {
-	if a := item.Artifact; a != nil {
-		meta, err := json.Marshal(a.Meta)
-		if err != nil {
-			return 0, err
-		}
-		row := model.Artifact{RunID: id, Step: *item.Step, Kind: a.Kind, URI: a.URI, Bytes: *a.Bytes, SHA256: a.SHA256, Meta: meta}
-		f := q.Artifact
-		existing, err := f.WithContext(ctx).Where(f.RunID.Eq(id), f.Step.Eq(row.Step), f.Kind.Eq(row.Kind), f.URI.Eq(row.URI)).Limit(1).Find()
-		if err != nil {
-			return 0, err
-		}
-		if len(existing) == 1 && existing[0].SHA256 == row.SHA256 && existing[0].Bytes == row.Bytes && bytes.Equal(existing[0].Meta, meta) {
-			return 0, nil
-		}
-		upsert := conflict([]field.Expr{f.RunID, f.Step, f.Kind, f.URI}, f.Bytes, f.SHA256, f.Meta)
-		return 0, q.Artifact.WithContext(ctx).Clauses(upsert).Create(&row)
+// Combine adjacent records of the same kind. Iterations with metrics
+// always stand alone, so writeGroup reports point changes for one run.
+func recordGroup(items []Iteration) []Iteration {
+	first := items[0]
+	if len(first.Metrics) != 0 || (first.Artifact == nil && len(first.Evals) == 0) {
+		return items[:1]
 	}
-	for _, e := range item.Evals {
-		details, err := json.Marshal(e.Details)
-		if err != nil {
-			return 0, err
+	n := 1
+	for n < len(items) && n < recordLimit {
+		next := items[n]
+		if len(next.Metrics) != 0 || (next.Artifact == nil) != (first.Artifact == nil) {
+			break
 		}
-		row := model.Eval{RunID: id, Step: *item.Step, Name: e.Name, Value: *e.Value, Lo: e.Lo, Hi: e.Hi, N: e.N, Details: details}
-		f := q.Eval
-		upsert := conflict([]field.Expr{f.RunID, f.Step, f.Name}, f.Value, f.Lo, f.Hi, f.N, f.Details)
-		if err = q.Eval.WithContext(ctx).Clauses(upsert).Create(&row); err != nil {
+		n++
+	}
+	return items[:n]
+}
+
+func writeGroup(ctx context.Context, q *query.Query, ids map[string]int32, catalog map[string]int16, group []Iteration) (int64, error) {
+	item := group[0]
+	if item.Artifact != nil {
+		return 0, writeArtifacts(ctx, q, ids, group)
+	}
+	if len(item.Evals) != 0 {
+		if err := writeEvals(ctx, q, ids, group); err != nil {
 			return 0, err
 		}
 	}
 	if len(item.Metrics) == 0 {
 		return 0, nil
 	}
-	return writePoints(ctx, q, id, *item.Step, catalog, item.Metrics)
+	return writePoints(ctx, q, ids[item.Run.Name], *item.Step, catalog, item.Metrics)
+}
+
+func writeArtifacts(ctx context.Context, q *query.Query, ids map[string]int32, items []Iteration) error {
+	rows := make([]model.Artifact, len(items))
+	for i, item := range items {
+		a := item.Artifact
+		meta, err := json.Marshal(a.Meta)
+		if err != nil {
+			return err
+		}
+		rows[i] = model.Artifact{RunID: ids[item.Run.Name], Step: *item.Step, Kind: a.Kind, URI: a.URI, Bytes: *a.Bytes, SHA256: a.SHA256, Meta: meta}
+	}
+	return upsertArtifacts(ctx, q, rows)
+}
+
+func writeEvals(ctx context.Context, q *query.Query, ids map[string]int32, items []Iteration) error {
+	size := 0
+	for _, item := range items {
+		size += len(item.Evals)
+	}
+	rows := make([]model.Eval, 0, min(size, recordLimit))
+	for _, item := range items {
+		for _, e := range item.Evals {
+			if len(rows) == recordLimit {
+				if err := upsertEvals(ctx, q, rows); err != nil {
+					return err
+				}
+				rows = rows[:0]
+			}
+			details, err := json.Marshal(e.Details)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, model.Eval{RunID: ids[item.Run.Name], Step: *item.Step, Name: e.Name, Value: *e.Value, Lo: e.Lo, Hi: e.Hi, N: e.N, Details: details})
+		}
+	}
+	return upsertEvals(ctx, q, rows)
 }
 
 // The run lock makes this comparison stable. MySQL counts updates twice and cannot filter its conflict clause.
