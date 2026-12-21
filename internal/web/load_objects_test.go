@@ -62,7 +62,7 @@ func loadObjects(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Uploads{Driver: config.UploadsDriver(*operation), MaxBytes: 10 << 30, FilesystemOptions: config.FilesystemOptions{Directory: dir}}
 	if *operation == "s3" {
-		cfg.S3Options = config.S3Options{Endpoint: loadBucket(t), PathStyle: true, Bucket: "objects", Region: "us-east-1", AccessKey: "test", SecretKey: "example", PartSize: *part}
+		cfg.S3Options = config.S3Options{Endpoint: loadBucket(t), PathStyle: true, Bucket: "objects", Region: "us-east-1", AccessKey: "test", SecretKey: "example", PartSize: *part, Concurrency: *inFlight}
 	}
 	objects, err := storage.New(t.Context(), cfg)
 	if err != nil {

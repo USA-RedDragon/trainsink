@@ -33,6 +33,7 @@ var (
 	iterations = flag.Int("iterations", 1, "iterations per batch")
 	size       = flag.Int64("bytes", 200000000, "bytes per object")
 	part       = flag.Int64("part", 16<<20, "multipart bytes")
+	inFlight   = flag.Int("parallel-parts", 1, "multipart concurrency")
 	transport  = flag.String("transport", "keep", "keep, close or h2c")
 )
 
@@ -74,6 +75,10 @@ func loadClient(t *testing.T, objects storage.Storage) (*http.Client, string) {
 		tr.Protocols = p
 		srv.Config.Protocols = p
 	}
+	srv.Config.ReadHeaderTimeout = 5 * time.Second
+	srv.Config.ReadTimeout = 10 * time.Second
+	srv.Config.WriteTimeout = 35 * time.Second
+	srv.Config.IdleTimeout = time.Minute
 	srv.Start()
 	t.Cleanup(srv.Close)
 	t.Cleanup(tr.CloseIdleConnections)
