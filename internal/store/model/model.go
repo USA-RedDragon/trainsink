@@ -49,6 +49,7 @@ type Run struct {
 	Params      jsontext.Value `gorm:"serializer:json"`
 	Tags        Tags           `gorm:"type:text"`
 	LastPointAt *time.Time
+	AimHash     *string `gorm:"column:aim_hash;->"`
 }
 
 type Metric struct {

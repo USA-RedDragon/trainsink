@@ -63,6 +63,10 @@ func newS3(ctx context.Context, c config.Uploads) (Storage, error) {
 	return s3Storage{spare: make(spares, 1), client: client, bucket: opts.Bucket, max: c.MaxBytes, partSize: opts.PartSize, concurrency: opts.Concurrency}, nil
 }
 
+func (s s3Storage) URI(key string) string {
+	return (&url.URL{Scheme: "s3", Host: s.bucket, Path: "/" + key}).String()
+}
+
 func (s s3Storage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if !validKey(key) {
 		return nil, fs.ErrInvalid
@@ -105,7 +109,7 @@ func (s s3Storage) Put(ctx context.Context, key string, body io.Reader, expected
 	if err != nil {
 		return Object{}, err
 	}
-	obj.URI = (&url.URL{Scheme: "s3", Host: s.bucket, Path: "/" + key}).String()
+	obj.URI = s.URI(key)
 	_, err = s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket: &s.bucket, Key: &key, UploadId: upload.UploadId, IfNoneMatch: aws.String("*"),
 		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts},

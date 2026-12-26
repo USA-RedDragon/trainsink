@@ -300,6 +300,7 @@ func testDatabase(t *testing.T, db *testDB) {
 	testRollback(t, h, db)
 	testPermanentMetrics(t, db)
 	testReplayWrites(t, h, db)
+	testCheckpoints(t, db, st)
 }
 
 func testArray(t *testing.T, h http.Handler, db *testDB) {

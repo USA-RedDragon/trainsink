@@ -17,6 +17,10 @@ type filesystem struct {
 	max   int64
 }
 
+func (s filesystem) URI(key string) string {
+	return (&url.URL{Scheme: "file", Path: filepath.Join(s.dir, key)}).String()
+}
+
 func (s filesystem) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if !validKey(key) {
 		return nil, fs.ErrInvalid
@@ -80,7 +84,7 @@ func (s filesystem) Put(ctx context.Context, key string, body io.Reader, expecte
 	if err := ctx.Err(); err != nil {
 		return Object{}, err
 	}
-	obj.URI = (&url.URL{Scheme: "file", Path: filepath.Join(s.dir, key)}).String()
+	obj.URI = s.URI(key)
 	err = publish(parent, tmp, name)
 	if errors.Is(err, os.ErrExist) {
 		return compare(ctx, s, key, obj)

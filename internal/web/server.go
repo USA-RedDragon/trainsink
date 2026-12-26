@@ -75,6 +75,9 @@ func NewWithStorage(db store.Store, tokens []string, objects storage.Storage) *H
 		s.tokens = append(s.tokens, sha256.Sum256([]byte(token)))
 	}
 	mux := http.NewServeMux()
+	if objects != nil {
+		mux.HandleFunc("GET "+checkpointsPath, func(w http.ResponseWriter, r *http.Request) { s.checkpoints(w, r, objects) })
+	}
 	metrics := http.NewServeMux()
 	metrics.Handle("GET "+metricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

@@ -34,6 +34,7 @@ func newRun(db *gorm.DB, opts ...gen.DOOption) run {
 	_run.Params = field.NewField(tableName, "params")
 	_run.Tags = field.NewField(tableName, "tags")
 	_run.LastPointAt = field.NewTime(tableName, "last_point_at")
+	_run.AimHash = field.NewString(tableName, "aim_hash")
 
 	_run.fillFieldMap()
 
@@ -52,6 +53,7 @@ type run struct {
 	Params      field.Field
 	Tags        field.Field
 	LastPointAt field.Time
+	AimHash     field.String
 
 	fieldMap map[string]field.Expr
 }
@@ -76,6 +78,7 @@ func (r *run) updateTableName(table string) *run {
 	r.Params = field.NewField(table, "params")
 	r.Tags = field.NewField(table, "tags")
 	r.LastPointAt = field.NewTime(table, "last_point_at")
+	r.AimHash = field.NewString(table, "aim_hash")
 
 	r.fillFieldMap()
 
@@ -100,7 +103,7 @@ func (r *run) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (r *run) fillFieldMap() {
-	r.fieldMap = make(map[string]field.Expr, 8)
+	r.fieldMap = make(map[string]field.Expr, 9)
 	r.fieldMap["id"] = r.ID
 	r.fieldMap["name"] = r.Name
 	r.fieldMap["group_name"] = r.GroupName
@@ -109,6 +112,7 @@ func (r *run) fillFieldMap() {
 	r.fieldMap["params"] = r.Params
 	r.fieldMap["tags"] = r.Tags
 	r.fieldMap["last_point_at"] = r.LastPointAt
+	r.fieldMap["aim_hash"] = r.AimHash
 }
 
 func (r run) clone(db *gorm.DB) run {

@@ -24,6 +24,7 @@ var (
 )
 
 type Storage interface {
+	URI(key string) string
 	Put(ctx context.Context, key string, body io.Reader, expectedHex string) (Object, error)
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
 }

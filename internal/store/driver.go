@@ -11,6 +11,7 @@ import (
 type Store interface {
 	Ready(context.Context) error
 	Write(context.Context, []Iteration) (int64, error)
+	Checkpoints(context.Context, string, CheckpointName) (*CheckpointRun, error)
 	Close()
 }
 

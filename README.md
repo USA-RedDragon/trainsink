@@ -44,7 +44,7 @@ Expect `200 OK` with an empty body. Repeating the request does not duplicate the
 
 ## API
 
-Every POST and every object transfer requires a bearer token. Send one JSON object or an array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request.
+Every `/v1/` request requires a bearer token. For POST, send one JSON object or an array of objects, up to <!-- docgen:const pkg=internal/web name=bodyLimitMiB -->`8`<!-- /docgen:const --> MiB per request.
 
 | Method | Path | Input or purpose | Status |
 | --- | --- | --- | --- |
@@ -53,6 +53,7 @@ Every POST and every object transfer requires a bearer token. Send one JSON obje
 | POST | <!-- docgen:const pkg=internal/web name=artifactsPath -->`/v1/artifacts`<!-- /docgen:const --> | Run, step, kind, URI, SHA-256 and bytes | 200, 400, 401, 409, 413, 503 |
 | PUT | `/v1/artifacts/{run}/{kind}/{step}/{name}` | Stream an immutable object | 200, 400, 401, 409, 413, 503 |
 | GET | `/v1/artifacts/{run}/{kind}/{step}/{name}` | Stream a managed object | 200, 400, 401, 404, 503 |
+| GET | <!-- docgen:const pkg=internal/web name=checkpointsPath -->`/v1/checkpoints/{run}`<!-- /docgen:const --> | List committed checkpoints for one run | 200, 400, 401, 404, 409, 503 |
 | GET | <!-- docgen:const pkg=internal/web name=healthPath -->`/healthz`<!-- /docgen:const --> | Process health | 200 |
 | GET | <!-- docgen:const pkg=internal/web name=readyPath -->`/readyz`<!-- /docgen:const --> | Database readiness | 200, 503 |
 | GET | <!-- docgen:const pkg=internal/web name=metricsPath -->`/metrics`<!-- /docgen:const --> | Prometheus metrics (separate listener only) | 200, 500 |
@@ -67,6 +68,10 @@ See [request examples, retries and errors](DESIGN.md).
 - Enable `metrics.enabled` for `/metrics` on port 9000 or `pprof.enabled` for `/debug/pprof/` on port 6060. Both are off by default. Neither listener authenticates requests. Bind them to a private address or restrict access with network policy. Trusted proxies affect client addresses in debug logs, not access control.
 
 ## Artifacts
+
+To publish a checkpoint, upload its files first and `CHECKPOINT.json` last. `GET /v1/checkpoints/{run}` lists only steps with that marker in the configured bucket or directory. An unknown run returns `404`, an ambiguous name returns `409`, and a known run with no committed steps returns an empty `checkpoints` array.
+
+The JSON response contains `run`, `run_id`, `group` (empty if unset), `aim_hash` (from the run column, then `params.aim_hash`, otherwise `null`) and `checkpoints` in ascending step order. Each checkpoint has a `step` and a `files` array sorted by `name`, including the marker. Use each wire `name` unchanged in `GET /v1/artifacts/{run}/checkpoint/{step}/{name}`. Verify the downloaded `bytes` and `sha256` against the listing. Listing reads the database without fetching the objects.
 
 Use `PUT` and `GET` on `/v1/artifacts/{run}/{kind}/{step}/{name}` with one bearer token. These examples assume `TRAINSINK_TOKENS` contains a single token. Set `TRAINSINK_URL` for a remote server. The example creates two files in the current directory.
 
