@@ -26,7 +26,9 @@ const (
 
 // NewCommand returns the root command.
 func NewCommand(version string) *cobra.Command {
-	return &cobra.Command{Use: "trainsink", Version: version, Args: cobra.NoArgs, RunE: runRoot, SilenceUsage: true, SilenceErrors: true, DisableAutoGenTag: true}
+	root := &cobra.Command{Use: "trainsink", Version: version, Args: cobra.NoArgs, RunE: runRoot, SilenceUsage: true, SilenceErrors: true, DisableAutoGenTag: true}
+	root.AddCommand(uploadCommand())
+	return root
 }
 
 func runRoot(cmd *cobra.Command, _ []string) error {

@@ -94,6 +94,18 @@ Each S3 upload uses at most `concurrency` part buffers, including the one being 
 
 You can stream without a content length. Repeating the same upload returns `200`; different bytes at that key return `409`. `POST /v1/artifacts` still registers metadata for objects managed elsewhere. See [storage and retry rules](DESIGN.md) and the [configuration table](#configuration).
 
+### Upload a saved checkpoint
+
+Set `TRAINSINK_URL` to the server base URL and inject `TRAINSINK_TOKEN` from a secret. Use HTTPS outside a trusted network. The command also accepts an explicit YAML file with `-c`; it does not load the server's `config.yaml` automatically.
+
+```sh
+trainsink upload-checkpoint --run trial --run-id 7 --step 42000 --dir /checkpoints/42000
+```
+
+Point `--dir` at a finished, read-only checkpoint. Every regular file under it is uploaded, including files outside the manifest. Remove unrelated files and staging directories first. Symlinks are rejected. The command checks `RUNNING_STATS.json` against the step and the counters in `CHECKPOINT.json`, checks the listed file sizes, and verifies the run name and numeric ID against the catalog before writing.
+
+Files are streamed one at a time. Nested paths, names starting with `path-` and names outside the artifact alphabet become `path-` followed by the lowercase hex of the relative path bytes. Each PUT supplies a SHA-256 digest and is verified by downloading and hashing the stored bytes. `CHECKPOINT.json` is sent last. On failure, rerun with the same unchanged directory; conflicting objects are not overwritten.
+
 ## Database
 
 Set `TRAINSINK_PERSISTENCE_DATABASE_DRIVER` to `postgres` (default), `mysql` (MySQL or MariaDB), or `sqlite`. As the owner, apply the selected directory's numbered SQL files in order, once each. On upgrade, stop writers, back up the database and run only pending files. The server never runs migrations.
@@ -179,6 +191,12 @@ Settings override defaults in this order: [YAML file](config.example.yaml), envi
 ```text
 Usage:
   trainsink [flags]
+  trainsink [command]
+
+Available Commands:
+  completion        Generate the autocompletion script for the specified shell
+  help              Help about any command
+  upload-checkpoint Upload and verify a checkpoint for an existing run
 
 Flags:
   -c, --config string                                            config file (default "config.yaml")
@@ -215,6 +233,8 @@ Flags:
       --pprof.trusted-proxies strings                            Proxy IPs or CIDRs trusted for profiling client addresses
       --tokens strings                                           Accepted bearer tokens (comma-separated in the environment)
   -v, --version[=true|false]                                     version for trainsink
+
+Use "trainsink [command] --help" for more information about a command.
 ```
 <!-- /docgen:usage -->
 

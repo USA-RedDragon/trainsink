@@ -19,6 +19,8 @@ import (
 
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,254}$`)
 
+func ValidSegment(value string) bool { return segmentPattern.MatchString(value) }
+
 func expectedDigest(h http.Header) (string, error) {
 	expected := ""
 	for _, value := range h.Values("X-Content-SHA256") {
