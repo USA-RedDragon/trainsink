@@ -1,5 +1,9 @@
-cmd/root.go	24	0
+cmd/root.go	26	3
 cmd/servers.go	92	76
+cmd/upload.go	8	8
+internal/checkpoint/config.go	6	4
+internal/checkpoint/manifest.go	48	43
+internal/checkpoint/upload.go	78	68
 internal/config/config.go	25	25
 internal/config/listeners.go	9	9
 internal/config/uploads.go	18	18
@@ -19,5 +23,5 @@ internal/store/upsert.go	85	75
 internal/web/checkpoints.go	22	18
 internal/web/decode.go	80	78
 internal/web/server.go	80	77
-internal/web/uploads.go	69	59
+internal/web/uploads.go	70	60
 main.go	12	0
